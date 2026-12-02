@@ -111,6 +111,7 @@ export class StuntTracker {
   // ---- live (this jump)
   airSteps = 0;
   rotation = 0;
+  private lastAirImpact = 0;
   private lastAngle: number | null = null;
   private pending: Pending | null = null;
   /** The last landing (for the HUD indicator) and how many steps ago it was. */
@@ -140,6 +141,7 @@ export class StuntTracker {
   reset(): void {
     this.airSteps = 0;
     this.rotation = 0;
+    this.lastAirImpact = 0;
     this.lastAngle = null;
     this.pending = null;
     this.chain = 0;
@@ -165,6 +167,7 @@ export class StuntTracker {
         return null;
       }
       this.airSteps++;
+      this.lastAirImpact = Math.max(0, -s.vx * Math.sin(s.slope) + s.vy * Math.cos(s.slope));
       if (this.lastAngle !== null) this.rotation += wrapAngle(s.angle - this.lastAngle);
       this.lastAngle = s.angle;
       return null;
@@ -172,7 +175,8 @@ export class StuntTracker {
 
     if (!this.pending && this.airSteps >= MIN_AIR_STEPS) {
       const n = Math.floor(Math.abs(this.rotation) / TAU + 0.35);
-      // velocity component into the ground (normal = (-sin, cos) for y pointing down)
+      // velocity component into the ground (normal = (-sin, cos) for y pointing down),
+      // falling back to the pre-contact airborne speed if the first collision step already bounced vy
       const impact = -s.vx * Math.sin(s.slope) + s.vy * Math.cos(s.slope);
       this.pending = {
         steps: 0,
@@ -180,12 +184,13 @@ export class StuntTracker {
         flips: n,
         dir: n > 0 ? (this.rotation > 0 ? 'front' : 'back') : null,
         airTime: this.airSteps * STEP,
-        impact: Math.max(0, impact),
+        impact: Math.max(0, impact, this.lastAirImpact),
         rel: 0,
       };
     }
     this.airSteps = 0;
     this.rotation = 0;
+    this.lastAirImpact = 0;
     this.lastAngle = null;
 
     const p = this.pending;

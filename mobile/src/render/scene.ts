@@ -175,14 +175,15 @@ export class SceneRenderer {
     const viewH = H / scale;
     const v = this.world.vehicle;
     const vx = v.chassis.velocity.x;
-    const lead = Math.max(-60, Math.min(160, vx * 14));
+    const lead = Math.max(-60, Math.min(220, vx * 18));
     const tx = v.x + lead - viewW * 0.31;
     const ty = v.y - viewH * 0.56;
     const k = this.snap ? 1 : 1 - Math.pow(0.002, dtMs / 1000); // frame-rate independent smoothing
     this.camX += (tx - this.camX) * k;
     this.camY += (ty - this.camY) * k;
-    // the view widens a little at speed
-    const targetZoom = 1 - Math.min(1, Math.abs(vx) / 22) * 0.16;
+    // the view widens at speed and while airborne so landings and steep hazards are readable in time
+    const airZoom = this.world.stunts.airSteps > 10 ? 0.07 : 0;
+    const targetZoom = 1 - Math.min(0.23, Math.min(1, Math.abs(vx) / 22) * 0.16 + airZoom);
     this.zoom += (targetZoom - this.zoom) * (this.snap ? 1 : k);
     this.snap = false;
 

@@ -389,3 +389,46 @@ test('after the finish line the car stops and never reverses', () => {
   assert.ok(w.vehicle.x > furthest - 4, 'it did not roll or drive backwards (' + (furthest - w.vehicle.x).toFixed(1) + ' px)');
   assert.ok(Math.abs(w.speed) < 0.5, 'and it is stopped');
 });
+
+test('vehicle does not balance upright at 90 degrees after a flip landing', () => {
+  for (const angle of [1.45, -1.45]) {
+    const w = new GameWorld(flat, getVehicle('mountain-jeep'), defaultUpgrades(), () => {}, []);
+    for (let i = 0; i < 40; i++) w.step(false, false);
+    const v = w.vehicle;
+    const cy = w.surfaceY(v.x) - 60;
+    Matter.Body.setPosition(v.chassis, { x: v.x, y: cy });
+    Matter.Body.setAngle(v.chassis, angle);
+    Matter.Body.setAngularVelocity(v.chassis, 0);
+    for (const b of v.wheels) {
+      const dx = b.position.x - v.chassis.position.x;
+      const dy = b.position.y - v.chassis.position.y;
+      Matter.Body.setPosition(b, { x: v.x + dx * Math.cos(angle) - dy * Math.sin(angle), y: cy + dx * Math.sin(angle) + dy * Math.cos(angle) });
+    }
+    for (let i = 0; i < 120 && w.state === 'playing'; i++) w.step(false, false);
+    assert.equal(w.state, 'playing', `recovered from angle ${angle}`);
+    assert.ok(Math.abs(v.angle) < 0.4, `settled back onto wheels from ${angle} (got ${v.angle.toFixed(2)})`);
+  }
+});
+
+test('staying upside down in mid-air during a slow flip does not crash the car in the sky', () => {
+  const w = inAir('mountain-jeep', Math.PI);
+  for (let i = 0; i < 36; i++) {
+    w.step(false, false);
+    assert.equal(w.state, 'playing', `still playing while airborne upside down at step ${i}`);
+  }
+});
+
+test('wheels do not sink inside the track after a hard landing from the air', () => {
+  for (const carId of ['mountain-jeep', 'rally-buggy', 'monster-truck']) {
+    const w = inAir(carId, 0);
+    const r = w.vehicle.spec.wheel.r;
+    for (let i = 0; i < 200 && w.state === 'playing'; i++) {
+      w.step(false, false);
+      for (const wheel of w.vehicle.wheels) {
+        const slope = Math.atan2(w.groundY(wheel.position.x + 20) - w.groundY(wheel.position.x - 20), 40);
+        const maxCenterY = w.groundY(wheel.position.x) - r / Math.max(0.65, Math.cos(slope)) + 4;
+        assert.ok(wheel.position.y <= maxCenterY, `${carId} step ${i}: wheel buried ${(wheel.position.y - maxCenterY).toFixed(1)}px`);
+      }
+    }
+  }
+});

@@ -173,6 +173,7 @@ export class GameWorld {
   private flipTime = 0;
   private stuckTime = 0;
   private tipTime = 0;
+  private hazardCooldown = 0;
   private stuckX = 0;
   private stuckY = 0;
 
@@ -636,9 +637,14 @@ export class GameWorld {
     this.liveList = this.liveList.filter((l) => l !== lv);
   }
 
-  /** Mud drags the wheels, water slows the car and floats it a little. */
+  /**
+   * Mud drags the wheels; water lets fast cars hydroplane across the surface while slow
+   * crossings sink deeper. Heavy trucks/vans/monsters resist mud drag better.
+   */
   private applyLiquids(): void {
     const v = this.vehicle;
+    const style = v.spec.style;
+    const mudResist = style === 'truck' || style === 'van' ? 0.7 : style === 'monster' ? 0.75 : 1;
     let kind: 'mud' | 'water' | null = null;
     for (const f of this.liquids) {
       if (v.x < f.a - 120 || v.x > f.b + 120) continue;
@@ -651,13 +657,18 @@ export class GameWorld {
         kind = f.type as 'mud' | 'water';
         const c = v.chassis;
         if (f.type === 'mud') {
-          Body.setAngularVelocity(w, w.angularVelocity * (1 - 0.1 * depth));
-          Body.setVelocity(w, { x: w.velocity.x * (1 - 0.03 * depth), y: w.velocity.y });
-          Body.setVelocity(c, { x: c.velocity.x * (1 - 0.01 * depth), y: c.velocity.y });
+          Body.setAngularVelocity(w, w.angularVelocity * (1 - 0.1 * depth * mudResist));
+          Body.setVelocity(w, { x: w.velocity.x * (1 - 0.03 * depth * mudResist), y: w.velocity.y });
+          Body.setVelocity(c, { x: c.velocity.x * (1 - 0.01 * depth * mudResist), y: c.velocity.y });
         } else {
-          Body.setVelocity(w, { x: w.velocity.x * (1 - 0.018 * depth), y: w.velocity.y * (1 - 0.02 * depth) });
-          Body.setVelocity(c, { x: c.velocity.x * (1 - 0.007 * depth), y: c.velocity.y });
-          Body.applyForce(w, w.position, { x: 0, y: -w.mass * 0.0006 * depth });
+          // Hydroplane when entering water fast; sink and drag harder when slow.
+          const planing = c.velocity.x > 9.5;
+          const dragW = planing ? 0.008 : 0.025;
+          const dragC = planing ? 0.003 : 0.011;
+          const lift = planing ? 0.0011 : 0.00055;
+          Body.setVelocity(w, { x: w.velocity.x * (1 - dragW * depth), y: w.velocity.y * (1 - 0.02 * depth) });
+          Body.setVelocity(c, { x: c.velocity.x * (1 - dragC * depth), y: c.velocity.y });
+          Body.applyForce(w, w.position, { x: 0, y: -w.mass * lift * depth });
         }
       }
       break;
@@ -675,10 +686,10 @@ export class GameWorld {
     const vx = v.chassis.velocity.x;
     if (vx > 0.8) return;
     for (const w of v.wheels) {
-      Body.setAngularVelocity(w, Math.max(0, w.angularVelocity) * 0.6);
-      if (w.velocity.x < 0) Body.setVelocity(w, { x: 0, y: w.velocity.y });
+      Body.setAngularVelocity(w, Math.max(0, w.angularVelocity) * 0.45);
+      Body.setVelocity(w, { x: Math.max(0, w.velocity.x) * 0.65, y: w.velocity.y });
     }
-    Body.setVelocity(v.chassis, { x: Math.max(0, vx) * 0.8, y: v.chassis.velocity.y });
+    Body.setVelocity(v.chassis, { x: Math.max(0, vx) * 0.65, y: v.chassis.velocity.y });
   }
 
   /**
@@ -707,10 +718,13 @@ export class GameWorld {
     if (won) this.holdAtFinish();
     v.applyControls(gas, brake, hasFuel, this.mudSlip(gas), playing && flipFront, playing && flipBack);
     this.applyLiquids();
+    this.applyBiomeEffects(brake, v.groundedWheels());
     Engine.update(this.engine, PHYSICS_STEP);
-    this.unstickWheels();
+    if (won) this.holdAtFinish();
     v.clampSuspension();
+    this.unstickWheels();
     this.tick++;
+    if (this.hazardCooldown > 0) this.hazardCooldown--;
 
     if (playing) {
       if (hasFuel) {
@@ -724,19 +738,32 @@ export class GameWorld {
       else if (v.headTouchesGround() || v.isOverturned()) this.endRun('crash');
       else if (this.fellInHole()) this.endRun('fell');
       else if (this.headHit()) this.endRun('hit');
-      else this.gameLogic(gas);
+      else this.gameLogic(gas, brake, flipFront || flipBack);
     }
     this.updateChunks(v.x);
   }
 
+  /** Subtle biome-specific physics: icy brake slide in snow, mild air headwind in desert/canyon. */
+  private applyBiomeEffects(brake: boolean, grounded: number): void {
+    const v = this.vehicle;
+    const id = this.theme.id;
+    const style = v.spec.style;
+    if (id === 'snow' && brake && grounded > 0 && v.chassis.velocity.x > 2.5) {
+      const slide = style === 'buggy' || style === 'rally' ? 0.008 : 0.016;
+      Body.setVelocity(v.chassis, { x: v.chassis.velocity.x + v.chassis.velocity.x * slide, y: v.chassis.velocity.y });
+    } else if ((id === 'desert' || id === 'canyon') && grounded === 0 && v.chassis.velocity.x > 7 && style !== 'buggy' && style !== 'rally') {
+      Body.setVelocity(v.chassis, { x: v.chassis.velocity.x * 0.997, y: v.chassis.velocity.y });
+    }
+  }
+
   /**
-   * Crates and barrels smash when hit at speed. Any loose object that keeps
-   * blocking a crawling car breaks up after a moment, so nothing can wedge the
-   * car in place for good.
+   * Crates smash for bonus coins, red barrels jolt on hard impact, and swinging wrecking
+   * balls / rolling boulders deal impact damage. Monster trucks crush loose props twice as fast.
    */
   private updateProps(): void {
     if (!this.props.length) return;
     const v = this.vehicle;
+    const monster = v.spec.style === 'monster';
     const slow = Math.abs(v.chassis.velocity.x) < 1.6;
     let broken: Prop[] | null = null;
     for (const p of this.props) {
@@ -746,17 +773,35 @@ export class GameWorld {
         p.jam = 0;
         continue;
       }
+      // Swinging wrecking ball or rolling boulder hazard impact
+      if (this.hazardCooldown === 0 && (p.kind === 'ball' || (p.kind === 'boulder' && p.variant === 1 && b.velocity.x < -1.2))) {
+        const hitDist = Math.hypot(b.position.x - v.x, b.position.y - v.y);
+        if (hitDist < p.r + v.spec.body.w * 0.42 && b.speed > 2.2) {
+          this.hazardCooldown = 50;
+          const dmg = Math.round((p.kind === 'ball' ? 14 : 10) * v.stats.harsh);
+          this.stunts.damage = Math.min(WRECK_DAMAGE, this.stunts.damage + dmg);
+          v.setDamage(this.stunts.damage);
+          this.emit({ type: 'damage', value: Math.round(this.stunts.damage), added: dmg });
+          this.emit({ type: 'smash', x: b.position.x, y: b.position.y, kind: p.kind });
+          Body.setVelocity(v.chassis, { x: v.chassis.velocity.x * 0.65 - 1.5, y: Math.min(v.chassis.velocity.y, -2.5) });
+          if (this.stunts.damage >= WRECK_DAMAGE) return this.endRun('crash');
+        }
+      }
       const fragile = p.kind === 'crate' || p.kind === 'barrel';
-      if (fragile && b.speed > 3.4) (broken ??= []).push(p);
-      else if (slow || (!b.isStatic && v.chassis.velocity.x < 6 && b.position.x > v.x && b.position.x - v.x < 70 + p.r)) {
-        // also counts while being bulldozed along: a boulder is shoved for a moment, then breaks up
-        p.jam = (p.jam ?? 0) + 1;
-        // fixed rocks take longer to give way than loose objects
+      if (fragile && b.speed > 3.4) {
+        (broken ??= []).push(p);
+      } else if (slow || (!b.isStatic && v.chassis.velocity.x < 6 && b.position.x > v.x && b.position.x - v.x < 70 + p.r)) {
+        // monster trucks plow through loose obstacles faster
+        p.jam = (p.jam ?? 0) + (monster && !b.isStatic ? 2 : 1);
         if (p.jam > (b.isStatic ? 150 : 80)) (broken ??= []).push(p);
       } else if (p.jam) p.jam--;
     }
     if (broken) {
       for (const p of broken) {
+        if (p.kind === 'crate') this.bonus(5);
+        else if (p.kind === 'barrel' && p.variant % 2 === 0 && p.body.speed > 5.2) {
+          Body.setVelocity(v.chassis, { x: v.chassis.velocity.x * 0.85, y: Math.min(v.chassis.velocity.y, -2.2) });
+        }
         this.emit({ type: 'smash', x: p.body.position.x, y: p.body.position.y, kind: p.kind });
         this.removeProp(p);
       }
@@ -764,20 +809,29 @@ export class GameWorld {
   }
 
   /**
-   * A very hard landing can push a wheel through the surface into the ground
-   * slab, where it would stay wedged. Put any wheel that is more than half
-   * buried back on top.
+   * A hard landing can push a wheel into (or through) the ground slab while the
+   * chassis compresses down on top of it. Lift any buried wheel back onto the
+   * driveable surface and raise the chassis if needed so suspension stays clear.
    */
   private unstickWheels(): void {
     const v = this.vehicle;
     const r = v.spec.wheel.r;
+    let maxLift = 0;
     for (const w of v.wheels) {
-      const top = this.profile.surfaceY(w.position.x) - r;
+      const gx = w.position.x;
+      const slope = Math.atan2(this.groundY(gx + 20) - this.groundY(gx - 20), 40);
+      const top = this.groundY(gx) - r / Math.max(0.65, Math.cos(slope));
       const sunk = w.position.y - top;
-      if (sunk > r * 0.5 && sunk < r * 2.4) {
-        Body.setPosition(w, { x: w.position.x, y: top });
+      if ((sunk > 3.5 || (sunk > 2.0 && w.velocity.y > 0.3)) && sunk < r * 4.5) {
+        Body.setPosition(w, { x: gx, y: top });
         if (w.velocity.y > 0) Body.setVelocity(w, { x: w.velocity.x, y: 0 });
+        if (sunk > maxLift) maxLift = sunk;
       }
+    }
+    if (maxLift > r * 0.35) {
+      const lift = maxLift - r * 0.35;
+      Body.setPosition(v.chassis, { x: v.chassis.position.x, y: v.chassis.position.y - lift });
+      if (v.chassis.velocity.y > 2) Body.setVelocity(v.chassis, { x: v.chassis.velocity.x, y: v.chassis.velocity.y * 0.5 });
     }
   }
 
@@ -894,7 +948,8 @@ export class GameWorld {
   }
 
   private onLanding(l: Landing): void {
-    const total = l.points + l.perfectBonus + l.comboBonus;
+    const agilityBonus = (this.vehicle.spec.style === 'buggy' || this.vehicle.spec.style === 'rally') && (l.grade === 'good' || l.grade === 'perfect') ? 1.15 : 1;
+    const total = Math.round((l.points + l.perfectBonus + l.comboBonus) * agilityBonus);
     if (total > 0) this.bonus(Math.round(total / 10));
     if (l.damage > 0) {
       this.vehicle.setDamage(this.stunts.damage);
@@ -927,7 +982,8 @@ export class GameWorld {
       return;
     }
     if (this.overspeed++ === 0) this.emit({ type: 'stunt', text: 'TOO FAST! BRAKE!', points: 0, grade: 'rough' });
-    this.stunts.damage = Math.min(WRECK_DAMAGE, this.stunts.damage + 1.5 * v.stats.harsh);
+    const heavySteepResist = v.spec.style === 'truck' || v.spec.style === 'van' ? 0.75 : 1;
+    this.stunts.damage = Math.min(WRECK_DAMAGE, this.stunts.damage + 1.5 * v.stats.harsh * heavySteepResist);
     if (this.tick % 10 === 0) {
       v.setDamage(this.stunts.damage);
       this.emit({ type: 'damage', value: Math.round(this.stunts.damage), added: 0 });
@@ -935,7 +991,7 @@ export class GameWorld {
     if (this.stunts.damage >= WRECK_DAMAGE) this.endRun('crash');
   }
 
-  private gameLogic(gas: boolean): void {
+  private gameLogic(gas: boolean, brake = false, flipping = false): void {
     const v = this.vehicle;
     this.steepSpeedLimit();
     this.distance = Math.max(this.distance, (v.x - SPAWN_X) / PX_PER_METER);
@@ -960,16 +1016,18 @@ export class GameWorld {
       this.emit({ type: 'km', km, coins: km * 100 });
     }
 
-    // upside down for a quarter of a second
-    if (Math.abs(wrapAngle(v.angle)) > 1.85) {
+    // upside down on or resting/bouncing on the ground for a quarter of a second (never while flying or flipping in the sky)
+    const inSky = v.groundedWheels() === 0 && (flipping || v.y < this.groundY(v.x) - 130);
+    if (!inSky && Math.abs(wrapAngle(v.angle)) > 1.85) {
       this.flipTime += STEP_S;
       if (this.flipTime > 0.25) return this.endRun('crash');
     } else {
       this.flipTime = 0;
     }
 
-    // standing on its nose or tail and going nowhere: that is a crash too
-    if (Math.abs(wrapAngle(v.angle)) > 1.2 && Math.abs(v.chassis.velocity.x) < 0.6) {
+    // standing on its nose or tail on the ground and going nowhere: that is a crash too
+    const nearTipGround = v.groundedWheels() > 0 || v.y >= this.groundY(v.x) - v.spec.body.w * 0.65;
+    if (nearTipGround && Math.abs(wrapAngle(v.angle)) > 1.2 && Math.abs(v.chassis.velocity.x) < 0.6) {
       this.tipTime += STEP_S;
       if (this.tipTime > 1.5) return this.endRun('crash');
     } else {
@@ -989,7 +1047,7 @@ export class GameWorld {
       if (this.stuckTime > 1.5) return this.endRun('fuel');
     }
 
-    if (gas && this.fuel > 0 && this.tick % 2 === 0 && v.isWheelGrounded(v.rearWheel)) {
+    if (((gas && this.fuel > 0) || (brake && v.chassis.velocity.x > 3.5)) && this.tick % 2 === 0 && v.isWheelGrounded(v.rearWheel)) {
       const c = v.rearContact();
       this.emit({ type: 'dust', x: c.x, y: c.y, n: 1 });
     }

@@ -34,7 +34,6 @@ interface Hud {
   metres: number;
   speed: number;
   fps: number;
-  perf: string;
 }
 
 /** Measured in the game loop, shown with "Show frame rate": what one frame costs on this phone. */
@@ -91,7 +90,7 @@ const Toast = memo(
 // ------------------------------------------------------------------ HUD
 const HudView = memo(function HudView({ worldRef, perfRef, title, showFps }: { worldRef: React.RefObject<GameWorld | null>; perfRef: React.RefObject<Perf>; title: string; showFps: boolean }) {
   const insets = useSafeAreaInsets();
-  const [hud, setHud] = useState<Hud>({ fuel: 1, coins: 0, progress: 0, metres: 0, speed: 0, fps: 0, perf: '' });
+  const [hud, setHud] = useState<Hud>({ fuel: 1, coins: 0, progress: 0, metres: 0, speed: 0, fps: 0 });
   useEffect(() => {
     const id = setInterval(() => {
       const w = worldRef.current;
@@ -104,9 +103,8 @@ const HudView = memo(function HudView({ worldRef, perfRef, title, showFps }: { w
         metres: Math.max(0, Math.floor((w.vehicle.x - SPAWN_X) / PX_PER_METER)),
         speed: Math.round(Math.abs(w.speed) * 3.6 * 3),
         fps: showFps ? Math.round(p.fps) : 0,
-        perf: showFps ? `physics ${p.physics.toFixed(1)} ms  draw ${p.draw.toFixed(1)} ms  worst ${Math.round(p.worst)} ms  target ${p.target}` : '',
       };
-      setHud((h) => (h.fuel === next.fuel && h.coins === next.coins && h.progress === next.progress && h.metres === next.metres && h.speed === next.speed && h.fps === next.fps && h.perf === next.perf ? h : next));
+      setHud((h) => (h.fuel === next.fuel && h.coins === next.coins && h.progress === next.progress && h.metres === next.metres && h.speed === next.speed && h.fps === next.fps ? h : next));
       // five times a second is plenty for a fuel bar, and every update is a React render on the game's thread
     }, 200);
     return () => clearInterval(id);
@@ -134,9 +132,13 @@ const HudView = memo(function HudView({ worldRef, perfRef, title, showFps }: { w
           <Bar value={hud.progress} color={C.gold} height={8} />
         </View>
         <Text style={st.hudDim}>
-          {hud.metres} m{w ? ` / ${Math.floor((w.finishX - SPAWN_X) / PX_PER_METER)} m` : ''}   {hud.speed} km/h{showFps ? `   ${hud.fps} fps` : ''}
+          {hud.metres} m{w ? ` / ${Math.floor((w.finishX - SPAWN_X) / PX_PER_METER)} m` : ''}
         </Text>
-        {showFps ? <Text style={st.hudPerf}>{hud.perf}</Text> : null}
+        {showFps ? <Text style={st.hudPerf}>{hud.fps} FPS</Text> : null}
+      </View>
+      <View style={st.speedBadge}>
+        <Text style={st.speedVal}>{hud.speed}</Text>
+        <Text style={st.speedUnit}>KM/H</Text>
       </View>
     </View>
   );
@@ -156,7 +158,7 @@ const Pedal = memo(function Pedal({ label, value, side, faint }: { label: string
         { opacity: value.interpolate({ inputRange: [0, 1], outputRange: [faint ? 0.3 : 0.6, 0.98] }), transform: [{ scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.93] }) }] },
       ]}
     >
-      <Text style={st.pedalText}>{label}</Text>
+      <Text style={st.pedalText}>{label === 'GAS' ? 'GAS ▶' : '◀ BRAKE'}</Text>
     </Animated.View>
   );
 });
@@ -177,7 +179,7 @@ const FlipButton = memo(function FlipButton({ label, value, side }: { label: str
         { bottom: insets.bottom + 18, opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1] }), transform: [{ scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] }) }] },
       ]}
     >
-      <Text style={st.flipBtnText}>{label}</Text>
+      <Text style={st.flipBtnText}>{label === 'BACK FLIP' ? '↺ BACK FLIP' : 'FRONT FLIP ↻'}</Text>
     </Animated.View>
   );
 });
@@ -381,7 +383,10 @@ export default function GameScreen({ levelId }: { levelId: number }) {
       const t1 = performance.now();
 
       if (world.state === 'playing') {
-        updateEngine(Math.min(1, Math.abs(world.speed) / 14), gas && world.fuel > 0 ? 1 : 0);
+        const v = world.vehicle;
+        const wheelRpm = Math.max(Math.abs(v.rearWheel.angularVelocity), Math.abs(v.frontWheel.angularVelocity)) / Math.max(0.1, v.stats.maxWheelSpeed);
+        const roadRatio = Math.min(1, Math.abs(world.speed) / 14);
+        updateEngine(Math.min(1, Math.max(roadRatio, wheelRpm * 0.9)), gas && world.fuel > 0 ? 1 : 0);
         if (pacer.observe(elapsed)) {
           perfRef.current.target = 30;
           renderer.lite = true; // a weak phone: draw less scenery
@@ -713,6 +718,20 @@ const st = StyleSheet.create({
   hud: { position: 'absolute', flexDirection: 'row' },
   hudLeft: { width: 190 },
   hudMid: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
+  speedBadge: {
+    minWidth: 64,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(14,26,34,0.75)',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    marginLeft: 6,
+  },
+  speedVal: { color: '#ffffff', fontSize: 18, fontWeight: '900', letterSpacing: 0.5 },
+  speedUnit: { color: '#ffd23f', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   hudLabel: { color: '#ffffff', fontSize: 11, fontWeight: '900', marginRight: 6, textShadowColor: '#000', textShadowRadius: 3 },
   hudTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800', textShadowColor: '#000', textShadowRadius: 4 },
   hudPerf: { color: '#ffe9a8', fontSize: 11, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 3, marginTop: 2 },

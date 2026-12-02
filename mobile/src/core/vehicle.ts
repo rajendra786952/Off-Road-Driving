@@ -123,6 +123,7 @@ export class Vehicle {
     const frontGrounded = this.isWheelGrounded(this.frontWheel);
     const grounded = (rearGrounded ? 1 : 0) + (frontGrounded ? 1 : 0);
     const vx = this.chassis.velocity.x;
+    const pitch = wrapAngle(this.chassis.angle);
 
     if (gas && hasFuel) {
       for (const w of this.wheels) {
@@ -131,16 +132,17 @@ export class Vehicle {
         }
       }
       if (grounded > 0) {
-        // Rear wheel only (a wheelie) pitches the chassis harder: nothing at the
-        // front resists the torque, so the throttle has to be feathered.
-        const rx = rearGrounded && !frontGrounded ? s.reaction * 1.5 : s.reaction;
+        // Rear wheel only (a wheelie) pitches the chassis harder; taper off past 37 deg so throttle
+        // cannot lock the car upright at 90 degrees.
+        let rx = rearGrounded && !frontGrounded ? s.reaction * 1.5 : s.reaction;
+        if (pitch < -0.65) rx *= Math.max(0, 1 - (-pitch - 0.65) / 0.55);
         Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity - rx);
 
-        const ca = this.chassis.angle;
+        const clampedAngle = Math.max(-0.65, Math.min(0.65, pitch));
         // Traction: both wheels 100 %, rear only 75 %, front only 35 %
         const traction = (grounded === 2 ? 1.0 : rearGrounded ? 0.75 : 0.35) * slip;
         const driveF = s.driveForce * traction;
-        Body.applyForce(this.chassis, this.chassis.position, { x: Math.cos(ca) * driveF, y: Math.sin(ca) * driveF });
+        Body.applyForce(this.chassis, this.chassis.position, { x: Math.cos(clampedAngle) * driveF, y: Math.sin(clampedAngle) * driveF });
       }
     }
 
@@ -148,8 +150,12 @@ export class Vehicle {
       if (vx > 0.8) {
         for (const w of this.wheels) Body.setAngularVelocity(w, w.angularVelocity * s.brakeGrip);
         Body.setVelocity(this.chassis, { x: vx * (1 - 0.125 * (1 - s.brakeGrip)), y: this.chassis.velocity.y });
-        // weight transfer under braking tilts the nose down
-        if (grounded > 0) Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + s.reaction * 0.65);
+        // weight transfer under braking tilts the nose down; taper if already nose-down steeply
+        if (grounded > 0) {
+          let rx = s.reaction * 0.65;
+          if (pitch > 0.65) rx *= Math.max(0, 1 - (pitch - 0.65) / 0.55);
+          Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + rx);
+        }
       } else if (hasFuel) {
         // reverse
         for (const w of this.wheels) {
@@ -158,13 +164,31 @@ export class Vehicle {
           }
         }
         if (grounded > 0) {
-          const ca = this.chassis.angle;
+          const clampedAngle = Math.max(-0.65, Math.min(0.65, pitch));
           const revF = s.driveForce * 0.55 * (grounded / 2);
-          Body.applyForce(this.chassis, this.chassis.position, { x: -Math.cos(ca) * revF, y: -Math.sin(ca) * revF });
+          Body.applyForce(this.chassis, this.chassis.position, { x: -Math.cos(clampedAngle) * revF, y: -Math.sin(clampedAngle) * revF });
         }
       } else {
         for (const w of this.wheels) Body.setAngularVelocity(w, w.angularVelocity * 0.9);
       }
+    }
+
+    // Anti-90-degree standing fix: when resting/settling on the ground (not during high-speed impacts
+    // or mid-air flips), if a flip leaves the vehicle balanced near vertical (|pitch| ~52..126 deg),
+    // apply a restoring torque so it tips back onto its wheels instead of standing upright on the track.
+    const nearGround = grounded === 1 || (grounded === 0 && Math.abs(this.chassis.velocity.y) < 1.2 && this.ground(this.chassis.position.x) - this.chassis.position.y < this.spec.body.w * 0.65);
+    if (nearGround && Math.abs(this.chassis.velocity.y) < 3.0 && Math.abs(pitch) > 0.9 && Math.abs(pitch) < 2.2) {
+      const factor = Math.min(1, (Math.abs(pitch) - 0.9) / 0.45);
+      const restore = (pitch < 0 ? 0.022 : -0.022) * factor;
+      Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + restore);
+    }
+
+    // Allow pedals or flip buttons to assist recovery when tilted steeply on one wheel.
+    if (grounded === 1 && Math.abs(pitch) > 0.6) {
+      let assist = 0;
+      if ((flipFront || brake) && pitch < 0) assist += s.airTorque * 0.85;
+      if ((flipBack || gas) && pitch > 0) assist -= s.airTorque * 0.85;
+      if (assist !== 0) Body.setAngularVelocity(this.chassis, this.chassis.angularVelocity + assist);
     }
 
     // Air control (only with all wheels off the ground): gas tilts the nose up, brake

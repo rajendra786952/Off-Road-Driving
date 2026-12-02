@@ -5,16 +5,12 @@ import { VEHICLE_COUNT } from '../data/vehicles';
 import { completedLevels, totalStars } from '../state/save';
 import { resetProgress, updateSettings, useStore } from '../state/store';
 import { setAudioSettings } from '../audio/sound';
-import { AdMobManager } from '../ads/AdMobManager';
-import { useAdsStatus } from '../ads/diagnostics';
-import { notify } from '../ui/notice';
 import { Btn, C, Screen, Toggle, fmt, s as ks } from '../ui/kit';
 
 export default function SettingsScreen() {
   const save = useStore((s) => s.save);
   const set = save.settings;
   const [confirm, setConfirm] = useState(false);
-  const ads = useAdsStatus();
 
   const audio = (patch: { sound?: boolean; music?: boolean }) => {
     updateSettings(patch);
@@ -48,7 +44,7 @@ export default function SettingsScreen() {
             </View>
             <Btn small label={set.frameRate === 'auto' ? 'AUTO' : set.frameRate} color={C.blue} onPress={() => updateSettings({ frameRate: set.frameRate === 'auto' ? '60' : set.frameRate === '60' ? '30' : 'auto' })} style={{ minWidth: 76 }} />
           </View>
-          <Toggle label="Show frame rate" hint="Also shows how long the physics and the drawing take" value={set.showFps} onChange={(v) => updateSettings({ showFps: v })} />
+          <Toggle label="Show frame rate" hint="Shows current frames per second while driving" value={set.showFps} onChange={(v) => updateSettings({ showFps: v })} />
           <Text style={st.help}>
             Gas drives forward and tilts the nose up in the air. Brake slows the car, reverses once it has stopped, and tilts the nose down in the air. Keep the
             driver's head off the ground. Flips, long jumps and wheelies pay bonus coins; fuel cans refill the tank; a checkpoint flag lets you continue after a
@@ -82,25 +78,6 @@ export default function SettingsScreen() {
           ) : (
             <Btn small label="RESET PROGRESS" color={C.grey} onPress={() => setConfirm(true)} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
           )}
-        </View>
-        <View style={[ks.card, st.col]}>
-          <Text style={st.head}>ADS</Text>
-          <Text style={st.stat}>Ads code in this build: {ads.native}</Text>
-          <Text style={st.stat}>Consent: {ads.consent}</Text>
-          <Text style={st.stat}>Ads service: {ads.sdk}</Text>
-          <Text style={st.stat}>Ad units: {ads.units}</Text>
-          <Text style={st.stat}>Banner: {ads.banner}</Text>
-          <Text style={st.stat}>Interstitial: {ads.interstitial}</Text>
-          <Text style={st.stat}>Rewarded: {ads.rewarded}</Text>
-          <Btn
-            small
-            label="AD INSPECTOR"
-            color={C.grey}
-            onPress={async () => {
-              if (!(await AdMobManager.openInspector())) notify('The ad inspector is not available in this build.', 'info');
-            }}
-            style={{ marginTop: 10, alignSelf: 'flex-start' }}
-          />
         </View>
       </ScrollView>
     </Screen>

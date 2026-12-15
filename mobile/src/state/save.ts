@@ -24,6 +24,32 @@ export interface Settings {
   frameRate: FrameRate;
 }
 
+export interface DailyRewardState {
+  /** Local calendar date (YYYY-MM-DD) when the player last claimed a daily reward. */
+  lastClaimDate: string;
+  /** Consecutive days claimed in the current 7-day cycle (0..7). */
+  streak: number;
+  /** Total daily rewards claimed across all cycles. */
+  totalClaimed: number;
+}
+
+export const DAILY_REWARDS = [
+  { day: 1, coins: 100 },
+  { day: 2, coins: 500 },
+  { day: 3, coins: 1000 },
+  { day: 4, coins: 1500 },
+  { day: 5, coins: 2000 },
+  { day: 6, coins: 2500 },
+  { day: 7, coins: 5000 },
+] as const;
+
+export interface PlayGamesSaveState {
+  /** Highest driving distance (meters) submitted to the Distance Champion leaderboard. */
+  bestDistance: number;
+  /** Achievement IDs already known to be unlocked, to avoid duplicate API calls. */
+  unlocked: string[];
+}
+
 export interface SaveData {
   version: number;
   coins: number;
@@ -34,6 +60,8 @@ export interface SaveData {
   levels: Record<number, { stars: number; bestCoins: number }>;
   settings: Settings;
   stats: { runs: number; wins: number; totalCoins: number; distance: number };
+  daily: DailyRewardState;
+  playGames: PlayGamesSaveState;
   /** Progress earned by watching rewarded ads. */
   ads: {
     /** Ads watched towards each ad-unlockable vehicle. */
@@ -56,6 +84,8 @@ export function defaultSave(): SaveData {
     levels: {},
     settings: { sound: true, music: true, vibration: true, controlMode: 'pedals', showFps: false, frameRate: 'auto' },
     stats: { runs: 0, wins: 0, totalCoins: 0, distance: 0 },
+    daily: { lastClaimDate: '', streak: 0, totalClaimed: 0 },
+    playGames: { bestDistance: 0, unlocked: [] },
     ads: { cars: {}, levels: [], watched: 0 },
   };
 }
@@ -81,6 +111,21 @@ export function migrateSave(raw: unknown): SaveData {
   }
   if (r.stats && typeof r.stats === 'object') {
     out.stats = { runs: int(r.stats.runs), wins: int(r.stats.wins), totalCoins: int(r.stats.totalCoins), distance: int(r.stats.distance) };
+  }
+  if (r.daily && typeof r.daily === 'object') {
+    const rawDate = typeof r.daily.lastClaimDate === 'string' && parseDayUtc(r.daily.lastClaimDate) !== null ? r.daily.lastClaimDate : '';
+    out.daily = {
+      lastClaimDate: rawDate,
+      streak: rawDate ? int(r.daily.streak, 0, DAILY_REWARDS.length) : 0,
+      totalClaimed: int(r.daily.totalClaimed),
+    };
+  }
+  if (r.playGames && typeof r.playGames === 'object') {
+    const rawUnlocked = Array.isArray(r.playGames.unlocked) ? r.playGames.unlocked : [];
+    out.playGames = {
+      bestDistance: int(r.playGames.bestDistance),
+      unlocked: [...new Set<string>(rawUnlocked.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0))],
+    };
   }
   const unlocked: string[] = Array.isArray(r.unlockedVehicles) ? r.unlockedVehicles : [];
   out.unlockedVehicles = [...new Set([STARTER_ID, ...unlocked.filter((id) => typeof id === 'string' && getVehicle(id).id === id)])];
@@ -223,6 +268,141 @@ export function grantCarAd(save: SaveData, id: string): { save: SaveData; unlock
 export function grantLevelAd(save: SaveData, levelId: number): SaveData | null {
   if (levelId !== adUnlockableLevel(save)) return null;
   return { ...save, ads: { ...save.ads, levels: [...save.ads.levels, levelId], watched: save.ads.watched + 1 } };
+}
+
+// ---------------------------------------------------------------- daily rewards
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_DAY = 86_400_000;
+
+function parseDayUtc(key: string): number | null {
+  const m = DAY_RE.exec(key);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const utc = Date.UTC(y, mo - 1, d);
+  const dt = new Date(utc);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return utc;
+}
+
+/** Local calendar date key (YYYY-MM-DD) for daily reward check-ins. */
+export function localDayKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface DailyRewardStatus {
+  today: string;
+  canClaim: boolean;
+  claimedToday: boolean;
+  /** Number of days claimed in the active cycle (0..7). */
+  currentStreak: number;
+  /** Day slot (1..7) that will be claimed today, or tomorrow if already claimed today. */
+  nextDay: number;
+  /** Coin reward for `nextDay`. */
+  rewardCoins: number;
+  /** True when at least one calendar day was missed since the last claim. */
+  streakReset: boolean;
+}
+
+/** Compute today's daily check-in state without mutating the save. */
+export function dailyRewardStatus(save: SaveData, now = new Date()): DailyRewardStatus {
+  const today = localDayKey(now);
+  const todayUtc = parseDayUtc(today)!;
+  const last = save.daily.lastClaimDate;
+  const lastUtc = last ? parseDayUtc(last) : null;
+
+  if (lastUtc === null) {
+    return {
+      today,
+      canClaim: true,
+      claimedToday: false,
+      currentStreak: 0,
+      nextDay: 1,
+      rewardCoins: DAILY_REWARDS[0].coins,
+      streakReset: false,
+    };
+  }
+
+  const diff = Math.round((todayUtc - lastUtc) / MS_PER_DAY);
+  if (diff === 0) {
+    const streak = Math.min(DAILY_REWARDS.length, Math.max(1, save.daily.streak));
+    const nextDay = (streak % DAILY_REWARDS.length) + 1;
+    return {
+      today,
+      canClaim: false,
+      claimedToday: true,
+      currentStreak: streak,
+      nextDay,
+      rewardCoins: DAILY_REWARDS[nextDay - 1].coins,
+      streakReset: false,
+    };
+  }
+
+  if (diff < 0) {
+    // Device clock moved backwards relative to the last claim: wait until clock reaches/passes it.
+    const streak = Math.min(DAILY_REWARDS.length, Math.max(0, save.daily.streak));
+    const nextDay = (streak % DAILY_REWARDS.length) + 1;
+    return {
+      today,
+      canClaim: false,
+      claimedToday: true,
+      currentStreak: streak,
+      nextDay,
+      rewardCoins: DAILY_REWARDS[nextDay - 1].coins,
+      streakReset: false,
+    };
+  }
+
+  if (diff === 1) {
+    const completedCycle = save.daily.streak >= DAILY_REWARDS.length;
+    const currentStreak = completedCycle ? 0 : Math.max(0, save.daily.streak);
+    const nextDay = currentStreak + 1;
+    return {
+      today,
+      canClaim: true,
+      claimedToday: false,
+      currentStreak,
+      nextDay,
+      rewardCoins: DAILY_REWARDS[nextDay - 1].coins,
+      streakReset: false,
+    };
+  }
+
+  // Missed one or more days: restart at Day 1.
+  return {
+    today,
+    canClaim: true,
+    claimedToday: false,
+    currentStreak: 0,
+    nextDay: 1,
+    rewardCoins: DAILY_REWARDS[0].coins,
+    streakReset: save.daily.streak > 0,
+  };
+}
+
+/** Claim today's daily reward, or return null if already claimed today. */
+export function claimDailyReward(save: SaveData, now = new Date()): { save: SaveData; day: number; coins: number } | null {
+  const status = dailyRewardStatus(save, now);
+  if (!status.canClaim) return null;
+  const coins = status.rewardCoins;
+  return {
+    save: {
+      ...save,
+      coins: save.coins + coins,
+      stats: { ...save.stats, totalCoins: save.stats.totalCoins + coins },
+      daily: {
+        lastClaimDate: status.today,
+        streak: status.nextDay,
+        totalClaimed: save.daily.totalClaimed + 1,
+      },
+    },
+    day: status.nextDay,
+    coins,
+  };
 }
 
 export interface Reward {

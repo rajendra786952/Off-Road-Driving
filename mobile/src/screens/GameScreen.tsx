@@ -21,6 +21,8 @@ import { play, startEngine, stopEngine, updateEngine } from '../audio/sound';
 import { AdMobManager, useRewardedReady } from '../ads/AdMobManager';
 import type { InterstitialTrigger } from '../ads/AdFrequencyManager';
 import { watchAdForReward } from '../ads/rewards';
+// Play Games temporarily disabled
+// import { syncRunToPlayGames } from '../games/PlayGamesMilestones';
 import { grantCoins } from '../state/save';
 import { Bar, Btn, C, Coins, Stars, fmt, s as ks } from '../ui/kit';
 import { StuntHud } from './StuntHud';
@@ -224,6 +226,8 @@ export default function GameScreen({ levelId }: { levelId: number }) {
     committed.current = true;
     const result = w.result();
     commitSave(recordRun(getState().save, levelId, result).save);
+    // Play Games temporarily disabled
+    // syncRunToPlayGames(getState().save, result).catch(() => {});
     // the frequency rules count finished runs and completed levels
     AdMobManager.onRunEnded();
     if (result.win) AdMobManager.onLevelCompleted();

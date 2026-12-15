@@ -13,6 +13,9 @@
 //    the build itself may use (see BUILD_MEMORY).
 
 const { withAndroidManifest, withGradleProperties } = require('expo/config-plugins');
+const withPlayInAppUpdate = require('./plugins/withPlayInAppUpdate');
+// Play Games temporarily disabled
+// const withPlayGamesServices = require('./plugins/withPlayGamesServices');
 
 const SAMPLE_ANDROID_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
 const SAMPLE_IOS_APP_ID = 'ca-app-pub-3940256099942544~1458002511';
@@ -48,6 +51,13 @@ const KEEP_RULES = `
 -keep class com.shopify.reactnative.skia.** { *; }
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.swmansion.worklets.** { *; }
+
+# Google Play In-App Updates
+-keep class com.google.android.play.core.** { *; }
+
+# Google Play Games Services v2 (temporarily disabled)
+# -keep class com.google.android.gms.games.** { *; }
+# -keep class com.offroadracing4x4.app.playgames.** { *; }
 `;
 
 // Release build: code shrinking is switched OFF. Expo turns R8 on by default,
@@ -129,5 +139,7 @@ module.exports = ({ config }) => {
       },
     },
   ]);
-  return withOptionalLandscape(withBuildMemory({ ...config, plugins }));
+  // Play Games temporarily disabled
+  // return withPlayGamesServices(withPlayInAppUpdate(withOptionalLandscape(withBuildMemory({ ...config, plugins }))));
+  return withPlayInAppUpdate(withOptionalLandscape(withBuildMemory({ ...config, plugins })));
 };

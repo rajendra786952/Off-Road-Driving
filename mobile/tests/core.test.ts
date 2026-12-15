@@ -10,7 +10,7 @@ import { countCoins, pickupsForCell } from '../src/core/pickups';
 import { GameWorld } from '../src/core/world';
 import { runBot } from '../src/core/bot';
 import { MAX_CONTINUES, SPAWN_X } from '../src/core/constants';
-import { buyUpgrade, buyVehicle, choosePaint, defaultSave, highestUnlocked, isLevelUnlocked, migrateSave, recordRun, selectVehicle } from '../src/state/save';
+import { DAILY_REWARDS, buyUpgrade, buyVehicle, choosePaint, claimDailyReward, dailyRewardStatus, defaultSave, highestUnlocked, isLevelUnlocked, migrateSave, recordRun, selectVehicle } from '../src/state/save';
 
 test('there are 100 distinct levels in 10 environments', () => {
   assert.equal(LEVELS.length, 100);
@@ -174,6 +174,62 @@ test('save: migration survives garbage', () => {
   assert.equal(m.upgrades['rally-buggy'].engine, MAX_UPGRADE);
   const round = migrateSave(JSON.parse(JSON.stringify(m)));
   assert.deepEqual(round, m);
+});
+
+test('save: 7-day daily reward streak, reset, cycle wrap and migration', () => {
+  assert.deepEqual(
+    DAILY_REWARDS.map((r) => r.coins),
+    [100, 500, 1000, 1500, 2000, 2500, 5000],
+  );
+  let save = defaultSave();
+  const day = (d: number) => new Date(2026, 11, d, 10, 0, 0);
+
+  // Day 1 claimable on fresh save, cannot claim twice on same day
+  const st1 = dailyRewardStatus(save, day(1));
+  assert.equal(st1.canClaim, true);
+  assert.equal(st1.nextDay, 1);
+  assert.equal(st1.rewardCoins, DAILY_REWARDS[0].coins);
+
+  const c1 = claimDailyReward(save, day(1))!;
+  assert.equal(c1.day, 1);
+  assert.equal(c1.coins, DAILY_REWARDS[0].coins);
+  save = c1.save;
+  assert.equal(save.coins, DAILY_REWARDS[0].coins);
+  assert.equal(claimDailyReward(save, day(1)), null, 'cannot claim twice in one day');
+  const stAfter1 = dailyRewardStatus(save, day(1));
+  assert.equal(stAfter1.claimedToday, true);
+  assert.equal(stAfter1.currentStreak, 1);
+  assert.equal(stAfter1.nextDay, 2);
+
+  // Consecutive days 2..7 advance through jackpot, then Day 8 wraps to Day 1
+  for (let d = 2; d <= 7; d++) {
+    const res = claimDailyReward(save, day(d))!;
+    assert.equal(res.day, d);
+    assert.equal(res.coins, DAILY_REWARDS[d - 1].coins);
+    save = res.save;
+  }
+  assert.equal(save.daily.streak, 7);
+  assert.equal(save.daily.totalClaimed, 7);
+
+  const day8 = claimDailyReward(save, day(8))!;
+  assert.equal(day8.day, 1);
+  assert.equal(day8.coins, DAILY_REWARDS[0].coins);
+  save = day8.save;
+
+  // Missing a day resets streak back to Day 1
+  const missed = dailyRewardStatus(save, day(10));
+  assert.equal(missed.canClaim, true);
+  assert.equal(missed.streakReset, true);
+  assert.equal(missed.nextDay, 1);
+  const cReset = claimDailyReward(save, day(10))!;
+  assert.equal(cReset.day, 1);
+  assert.equal(cReset.save.daily.totalClaimed, 9);
+
+  // Invalid date in save resets cleanly on migration
+  const bad = migrateSave({ daily: { lastClaimDate: '2026-02-31', streak: 5, totalClaimed: 3 } });
+  assert.deepEqual(bad.daily, { lastClaimDate: '', streak: 0, totalClaimed: 3 });
+  const good = migrateSave(JSON.parse(JSON.stringify(cReset.save)));
+  assert.deepEqual(good.daily, cReset.save.daily);
 });
 
 test('physics: the car settles on its wheels and drives forward', () => {

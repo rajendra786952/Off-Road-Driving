@@ -10,6 +10,8 @@ import { goBack, loadSave, getState, useStore } from './src/state/store';
 import { installDevHooks } from './src/dev/hooks';
 import { initAudio, setAudioActive } from './src/audio/sound';
 import { AdMobManager } from './src/ads/AdMobManager';
+// Play Games temporarily disabled
+// import { getPlayGamesState, initializeGooglePlayGames } from './src/games/PlayGamesService';
 import { SimAdOverlay } from './src/ads/simAd';
 import { NoticeHost } from './src/ui/notice';
 import { C, Transition } from './src/ui/kit';
@@ -34,8 +36,16 @@ export default function App() {
       initAudio(getState().save.settings);
       // ads start after the game is usable; a failure here only means no ads
       AdMobManager.init();
+      // Play Games temporarily disabled
+      // initializeGooglePlayGames().catch(() => {});
     });
-    const app = AppState.addEventListener('change', (state) => setAudioActive(state === 'active'));
+    const app = AppState.addEventListener('change', (state) => {
+      setAudioActive(state === 'active');
+      // Play Games temporarily disabled
+      // if (state === 'active' && !getPlayGamesState().authenticated) {
+      //   initializeGooglePlayGames().catch(() => {});
+      // }
+    });
     // the game screen installs its own handler on top of this one
     const back = BackHandler.addEventListener('hardwareBackPress', () => goBack());
     return () => {

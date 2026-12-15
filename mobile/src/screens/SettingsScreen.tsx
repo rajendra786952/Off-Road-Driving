@@ -5,12 +5,16 @@ import { VEHICLE_COUNT } from '../data/vehicles';
 import { completedLevels, totalStars } from '../state/save';
 import { resetProgress, updateSettings, useStore } from '../state/store';
 import { setAudioSettings } from '../audio/sound';
+// Play Games temporarily disabled
+// import { showAchievements, showLeaderboard, signInToGooglePlayGames, usePlayGames } from '../games/PlayGamesService';
 import { Btn, C, Screen, Toggle, fmt, s as ks } from '../ui/kit';
 
 export default function SettingsScreen() {
   const save = useStore((s) => s.save);
   const set = save.settings;
   const [confirm, setConfirm] = useState(false);
+  // Play Games temporarily disabled
+  // const pg = usePlayGames();
 
   const audio = (patch: { sound?: boolean; music?: boolean }) => {
     updateSettings(patch);
@@ -79,6 +83,25 @@ export default function SettingsScreen() {
             <Btn small label="RESET PROGRESS" color={C.grey} onPress={() => setConfirm(true)} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
           )}
         </View>
+        {/* Play Games temporarily disabled
+        <View style={[ks.card, st.col]}>
+          <Text style={st.head}>PLAY GAMES</Text>
+          <Text style={st.stat}>
+            Status: {pg.authenticated ? `Signed in${pg.player?.displayName ? ` as ${pg.player.displayName}` : ''}` : pg.supported ? 'Not signed in' : 'Android Play build required'}
+          </Text>
+          {save.playGames.bestDistance > 0 ? (
+            <Text style={st.stat}>Best Distance Champion score: {fmt(save.playGames.bestDistance)} m</Text>
+          ) : null}
+          {pg.lastError ? <Text style={st.help}>{pg.lastError}</Text> : null}
+          <View style={st.row}>
+            {pg.supported && !pg.authenticated ? (
+              <Btn small label={pg.busy ? 'SIGNING IN...' : 'SIGN IN'} color={C.green} disabled={pg.busy} onPress={() => { void signInToGooglePlayGames(); }} style={{ flex: 1 }} />
+            ) : null}
+            <Btn small label="LEADERBOARD" color={C.blue} onPress={() => { void showLeaderboard(); }} style={{ flex: 1 }} />
+            <Btn small label="ACHIEVEMENTS" color={C.blue} onPress={() => { void showAchievements(); }} style={{ flex: 1 }} />
+          </View>
+        </View>
+        */}
       </ScrollView>
     </Screen>
   );

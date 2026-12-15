@@ -1,12 +1,12 @@
 // Home screen, laid out for landscape: the car on the left standing on the road
 // of the environment the player is in, the menu on the right.
-import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, AppState, Easing, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LEVEL_COUNT, getLevel } from '../data/levels';
 import { THEMES } from '../data/themes';
 import { VEHICLE_COUNT, getVehicle, paintSpec } from '../data/vehicles';
-import { completedLevels, freeCoinsAmount, grantCoins, highestUnlocked, paintOf, totalStars } from '../state/save';
+import { completedLevels, dailyRewardStatus, freeCoinsAmount, grantCoins, highestUnlocked, paintOf, totalStars } from '../state/save';
 import { commitSave, getState, navigate, startLevel, useStore } from '../state/store';
 import { BannerAd } from '../ads/BannerAd';
 import { useRewardedReady } from '../ads/AdMobManager';
@@ -14,11 +14,19 @@ import { watchAdForReward } from '../ads/rewards';
 import { Btn, C, Coins, fmt } from '../ui/kit';
 import { CarView } from '../ui/CarView';
 import { Backdrop } from '../ui/Backdrop';
+import { DailyRewardModal } from '../ui/DailyRewardModal';
+// Play Games temporarily disabled
+// import { showAchievements, showLeaderboard } from '../games/PlayGamesService';
+
+let autoPromptedDay = '';
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const save = useStore((s) => s.save);
+  const [now, setNow] = useState(() => new Date());
+  const daily = dailyRewardStatus(save, now);
+  const [dailyOpen, setDailyOpen] = useState(false);
   const next = highestUnlocked(save);
   const level = getLevel(next);
   const car = paintSpec(getVehicle(save.selectedVehicle), paintOf(save, save.selectedVehicle).sel);
@@ -46,7 +54,22 @@ export default function HomeScreen() {
     return () => loop.stop();
   }, [bob, roll]);
 
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNow(new Date());
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (daily.canClaim && autoPromptedDay !== daily.today) {
+      autoPromptedDay = daily.today;
+      setDailyOpen(true);
+    }
+  }, [daily.canClaim, daily.today]);
+
   const wide = width > height;
+  const narrow = width < 560;
   const carW = Math.min(wide ? width * 0.36 : width * 0.7, height * (wide ? 0.62 : 0.4), 360);
   const carH = carW * 0.56;
 
@@ -54,17 +77,29 @@ export default function HomeScreen() {
     <View style={st.root}>
       <Backdrop theme={level.theme} dim={0.28} />
       <View style={[st.frame, { paddingTop: insets.top + 8, paddingLeft: insets.left + 16, paddingRight: insets.right + 16, paddingBottom: insets.bottom + 4 }]}>
-        <View style={st.top}>
-          <View>
-            <Text style={st.logo} numberOfLines={1}>OFFROAD RACING</Text>
-          </View>
-          <View style={st.badge}>
-            <Text style={st.badgeText}>4x4</Text>
+        <View style={[st.top, narrow && { flexWrap: 'wrap', gap: 6 }]}>
+          <View style={st.brand}>
+            <Text style={[st.logo, narrow && { fontSize: 20 }]} numberOfLines={1}>OFFROAD RACING</Text>
+            <View style={st.badge}>
+              <Text style={[st.badgeText, narrow && { fontSize: 15 }]}>4x4</Text>
+            </View>
           </View>
           <View style={{ flex: 1 }} />
-          {rewardedReady ? <Btn small label={`FREE +${fmt(freeCoins)}`} sub="watch an ad" color={C.orange} onPress={watchForCoins} /> : null}
-          <View style={st.coins}>
-            <Coins value={save.coins} size={17} />
+          <View style={st.topActions}>
+            <Btn
+              small
+              label={daily.canClaim ? `DAILY +${fmt(daily.rewardCoins)}` : `DAILY ${daily.currentStreak}/7`}
+              sub={daily.canClaim ? `day ${daily.nextDay} ready` : 'claimed'}
+              color={daily.canClaim ? C.green : C.grey}
+              onPress={() => {
+                setNow(new Date());
+                setDailyOpen(true);
+              }}
+            />
+            {rewardedReady ? <Btn small label={`FREE +${fmt(freeCoins)}`} sub="watch an ad" color={C.orange} onPress={watchForCoins} /> : null}
+            <View style={st.coins}>
+              <Coins value={save.coins} size={17} />
+            </View>
           </View>
         </View>
 
@@ -101,11 +136,18 @@ export default function HomeScreen() {
               <Btn label="LEVELS" color={C.blue} onPress={() => navigate({ name: 'levels' })} style={st.flex} />
               <Btn label="GARAGE" color={C.orange} onPress={() => navigate({ name: 'garage' })} style={st.flex} />
             </View>
-            <Btn small label="SETTINGS" color={C.grey} onPress={() => navigate({ name: 'settings' })} style={{ marginTop: 8 }} />
+            <View style={st.row}>
+              <Btn small label="SETTINGS" color={C.grey} onPress={() => navigate({ name: 'settings' })} style={st.flex} />
+              {/* Play Games temporarily disabled
+              <Btn small label="LEADERBOARD" color={C.blue} onPress={() => { void showLeaderboard(); }} style={st.flex} />
+              <Btn small label="ACHIEVEMENTS" color={C.blue} onPress={() => { void showAchievements(); }} style={st.flex} />
+              */}
+            </View>
           </View>
         </View>
         <BannerAd />
       </View>
+      <DailyRewardModal visible={dailyOpen} onClose={() => setDailyOpen(false)} />
     </View>
   );
 }
@@ -124,6 +166,8 @@ const st = StyleSheet.create({
   frame: { flex: 1 },
   flex: { flex: 1 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   logo: { color: C.gold, fontSize: 26, fontWeight: '900', letterSpacing: 1.5, textShadowColor: '#000', textShadowOffset: { width: 0, height: 3 }, textShadowRadius: 0 },
   badge: { backgroundColor: C.orange, borderRadius: 9, paddingHorizontal: 11, borderBottomWidth: 3, borderBottomColor: 'rgba(0,0,0,0.28)' },
   badgeText: { color: '#ffffff', fontSize: 19, fontWeight: '900', letterSpacing: 2 },

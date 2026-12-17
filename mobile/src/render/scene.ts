@@ -69,6 +69,7 @@ export class SceneRenderer {
   private readonly ropePaint = stroke('#16181c', 4);
   private readonly shadowNear = fill('#000000', 0.2);
   private readonly shadowFar = fill('#000000', 0.1);
+  private readonly particlePaints = new Map<string, SkPaint>();
   private readonly liquidPaints = new Map<number, { fill: SkPaint; edge: SkPaint; level: number; marks: SkPath; markPaint: SkPaint; gloss: SkPaint }>();
   private clouds: { x: number; y: number; s: number; drift: number }[] = [];
   private shake = 0;
@@ -115,15 +116,21 @@ export class SceneRenderer {
         this.emit(e.x, e.y, 14, { color: e.kind === 'mud' ? this.th.mud : this.th.water, speed: 3.6, life: 620, size: 5, grav: 0.16, up: true });
         break;
       case 'smash':
-        this.emit(e.x, e.y, 9, { color: e.kind === 'barrel' ? '#c0392b' : e.kind === 'crate' || e.kind === 'log' ? '#b9853f' : this.th.rock, speed: 3.4, life: 560, size: 6, grav: 0.18 });
+        this.shake = Math.max(this.shake, e.kind === 'rock' ? 5.5 : 3.8);
+        this.emit(e.x, e.y, 10, { color: e.kind === 'barrel' ? '#c0392b' : e.kind === 'crate' || e.kind === 'log' ? '#b9853f' : this.th.rock, speed: 3.6, life: 560, size: 6, grav: 0.18 });
         break;
       case 'land':
         this.shake = Math.max(this.shake, e.intensity * 7);
         if (e.intensity > 0.25) {
-          // a burst of dirt kicked up under each wheel
+          // a burst of dirt and soft dust puff kicked up under each wheel
           const v = this.world.vehicle;
           const col = this.surfaceColor(v.x);
-          for (const w of v.wheels) this.emit(w.position.x, w.position.y + v.spec.wheel.r - 2, 4 + Math.round(e.intensity * 9), { color: col, speed: 1.9 + e.intensity * 1.6, life: 560, size: 6.5, grav: -0.01, up: true });
+          const puff = shade(col, 0.35);
+          for (const w of v.wheels) {
+            const count = 4 + Math.round(e.intensity * 8);
+            this.emit(w.position.x, w.position.y + v.spec.wheel.r - 2, count, { color: col, speed: 1.9 + e.intensity * 1.6, life: 560, size: 6.5, grav: -0.01, up: true });
+            this.emit(w.position.x, w.position.y + v.spec.wheel.r - 4, 2 + Math.round(e.intensity * 3), { color: puff, speed: 1.3 + e.intensity, life: 480, size: 7.5, grav: -0.025, up: true });
+          }
         }
         break;
       case 'stunt':
@@ -146,7 +153,11 @@ export class SceneRenderer {
   }
 
   private emit(x: number, y: number, n: number, o: { color: string; speed: number; life: number; size: number; grav: number; back?: boolean; up?: boolean }): void {
-    const paint = fill(o.color);
+    let paint = this.particlePaints.get(o.color);
+    if (!paint) {
+      paint = fill(o.color);
+      this.particlePaints.set(o.color, paint);
+    }
     for (let i = 0; i < n; i++) {
       // a free slot, or (pool full) one of the slots in use, taken in turn
       let p: Particle;
@@ -206,14 +217,27 @@ export class SceneRenderer {
       c.x -= (c.drift * dtMs) / 1000;
       if (c.x < -300) c.x = 1700;
     }
-    // a little dust behind each wheel that is on the ground and moving
+    // kick up dirt/mud/snow/sand/sparks behind grounded wheels when accelerating or moving fast
     this.dustClock -= dtMs;
-    if (this.dustClock <= 0 && Math.abs(vx) > 3 && this.world.state === 'playing') {
-      this.dustClock = 90;
+    const gasKick = this.world.throttleActive;
+    if (this.dustClock <= 0 && this.world.state === 'playing' && (gasKick || Math.abs(vx) > 3)) {
+      this.dustClock = gasKick ? 55 : 95;
       const col = this.surfaceColor(v.x);
-      for (const w of v.wheels) {
+      const backDir = vx >= -0.4;
+      for (let i = 0; i < v.wheels.length; i++) {
+        const w = v.wheels[i];
+        const isRear = i === 0;
+        if (!isRear && Math.abs(vx) <= 3) continue;
         const foot = w.position.y + v.spec.wheel.r;
-        if (Math.abs(foot - this.world.surfaceY(w.position.x)) < 9) this.emit(w.position.x - Math.sign(vx) * 6, foot - 3, 1, { color: col, speed: 0.9, life: 420, size: 4.5, grav: -0.02, back: vx > 0 });
+        if (Math.abs(foot - this.world.groundY(w.position.x)) < 10) {
+          const px = w.position.x - (backDir ? 1 : -1) * (v.spec.wheel.r * 0.45);
+          const count = isRear && gasKick ? 2 : 1;
+          this.emit(px, foot - 3, count, { color: col, speed: isRear && gasKick ? 1.55 : 0.9, life: isRear && gasKick ? 460 : 400, size: isRear && gasKick ? 5.2 : 4.2, grav: -0.015, back: backDir });
+          // asphalt burnout or volcano ember sparks under heavy rear-wheel throttle
+          if (isRear && gasKick && (this.th.id === 'volcano' || (this.th.id === 'city' && Math.abs(vx) < 9)) && Math.random() < 0.45) {
+            this.emit(px, foot - 2, 1, { color: this.th.id === 'volcano' ? '#ff7b29' : '#ffd166', speed: 2.3, life: 260, size: 2.8, grav: 0.08, back: backDir });
+          }
+        }
       }
     }
     this.shake *= Math.pow(0.004, dtMs / 1000);
@@ -510,7 +534,14 @@ export class SceneRenderer {
   }
 
   private surfaceColor(_x: number): string {
-    return this.th.id === 'snow' ? '#eef4fa' : shade(this.th.dirt, 0.25);
+    if (this.world.inLiquid === 'mud') return this.th.mud;
+    if (this.world.inLiquid === 'water') return this.th.water;
+    const kind = SURFACE[this.th.id];
+    if (kind === 'snow') return '#eef4fa';
+    if (kind === 'sand') return shade(this.th.dirt, 0.35);
+    if (kind === 'asphalt') return '#8d99ae';
+    if (kind === 'ash') return '#5c5552';
+    return shade(this.th.dirt, 0.25);
   }
 
   private drawVehicle(c: SkCanvas): void {

@@ -10,7 +10,7 @@ export type Route =
   | { name: 'levels'; world?: number }
   | { name: 'garage' }
   | { name: 'settings' }
-  | { name: 'game'; levelId: number; run: number };
+  | { name: 'game'; levelId: number; run: number; testVehicleId?: string };
 
 export interface AppState {
   loaded: boolean;
@@ -84,8 +84,8 @@ export function navigate(route: Route): void {
   set({ route });
 }
 
-export function startLevel(levelId: number): void {
-  set({ route: { name: 'game', levelId, run: ++runCounter } });
+export function startLevel(levelId: number, testVehicleId?: string): void {
+  set({ route: { name: 'game', levelId, run: ++runCounter, testVehicleId } });
 }
 
 /** Where the hardware back button leads from each screen. */

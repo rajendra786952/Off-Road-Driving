@@ -139,8 +139,10 @@ export class GameWorld {
   endReason: EndReason | null = null;
   continuesLeft = MAX_CONTINUES;
   reviveUsed = false;
+  adContinueUsed = false;
   checkpoint: { x: number; fuel: number; n: number } | null = null;
   inLiquid: 'mud' | 'water' | null = null;
+  throttleActive = false;
 
   chunks = new Map<number, Chunk>();
   pickups: Pickup[] = [];
@@ -283,11 +285,38 @@ export class GameWorld {
     return this.state === 'ending' && this.endReason !== 'win' && !!this.checkpoint && !this.reviveUsed && this.continuesLeft <= 0;
   }
 
+  /**
+   * Rewarded continue for out-of-fuel (any time) or crash/fall when no free
+   * checkpoint continue is available (one per run).
+   */
+  canAdRefuelOrRecover(): boolean {
+    if (this.state !== 'ending' || this.endReason === 'win' || this.adContinueUsed) return false;
+    return this.endReason === 'fuel' || !this.canContinue();
+  }
+
   /** Extra life: back to the last checkpoint without spending a continue. */
   revive(): boolean {
     if (!this.canRevive()) return false;
     this.reviveUsed = true;
     this.respawnAtCheckpoint();
+    return true;
+  }
+
+  /** Watch an ad to refuel in place (out-of-fuel) or recover upright without losing run progress. */
+  adRefuelOrRecover(): boolean {
+    if (!this.canAdRefuelOrRecover()) return false;
+    const wasFuel = this.endReason === 'fuel';
+    this.adContinueUsed = true;
+    if (wasFuel) {
+      const x = Math.max(SPAWN_X, this.vehicle.x);
+      const chasm = this.chasms.find((f) => x >= f.a - 120 && x <= f.b + 120);
+      const safeX = chasm ? Math.max(SPAWN_X, chasm.a - 220) : x;
+      this.respawnAt(safeX, Math.max(this.fuel, this.fuelMax * 0.6));
+      return true;
+    }
+    const targetX = this.checkpoint?.x ?? SPAWN_X;
+    const minFuel = Math.max(this.checkpoint?.fuel ?? 0, this.fuelMax * 0.5);
+    this.respawnAt(targetX, minFuel);
     return true;
   }
 
@@ -301,17 +330,21 @@ export class GameWorld {
 
   private respawnAtCheckpoint(): void {
     if (!this.checkpoint) return;
+    this.respawnAt(this.checkpoint.x, Math.max(this.checkpoint.fuel, this.fuelMax * 0.4));
+  }
+
+  private respawnAt(x: number, fuelAmount: number): void {
     this.vehicle.destroy();
     for (const id of [...this.live.keys()]) this.deactivate(id);
-    this.fuel = Math.max(this.checkpoint.fuel, this.fuelMax * 0.4);
+    this.fuel = Math.min(this.fuelMax, fuelAmount);
     this.state = 'playing';
     this.endReason = null;
     this.wheelieTime = this.flipTime = this.stuckTime = this.tipTime = 0;
     this.stunts.reset();
-    this.stunts.repair(0); // the pit crew at the checkpoint fixes the car
+    this.stunts.repair(0); // the pit crew fixes the car
     this.vehicle.setDamage(0);
     this.inLiquid = null;
-    this.spawn(this.checkpoint.x);
+    this.spawn(x);
   }
 
   // ------------------------------------------------------------------ terrain
@@ -716,6 +749,7 @@ export class GameWorld {
 
     this.updateFeatures();
     if (won) this.holdAtFinish();
+    this.throttleActive = gas && hasFuel;
     v.applyControls(gas, brake, hasFuel, this.mudSlip(gas), playing && flipFront, playing && flipBack);
     this.applyLiquids();
     this.applyBiomeEffects(brake, v.groundedWheels());

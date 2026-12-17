@@ -59,12 +59,12 @@ export const AdConfig = {
 
   interstitial: {
     /** Offer an interstitial after this many completed levels. */
-    everyNLevels: num(process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_EVERY_LEVELS, 3),
+    everyNLevels: num(process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_EVERY_LEVELS, 2),
     /** Never two full-screen ads closer together than this (rewarded ads count). */
-    minIntervalSec: num(process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_MIN_INTERVAL_SEC, 120),
+    minIntervalSec: num(process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_MIN_INTERVAL_SEC, 75),
     /** No interstitial this soon after the app starts. */
-    startGraceSec: 60,
-    /** Going back to the menus from a run can show one after this many runs without an ad. */
+    startGraceSec: 30,
+    /** Going back to the menus or retrying after runs can show one after this many runs without an ad. */
     menuReturnAfterRuns: 2,
     /** Hard cap per app session. */
     maxPerSession: 12,

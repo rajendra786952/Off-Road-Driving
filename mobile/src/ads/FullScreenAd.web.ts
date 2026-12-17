@@ -27,9 +27,15 @@ export class FullScreenAd {
     return __DEV__ && !this.showing && this.host.canLoad();
   }
 
+  isLoading(): boolean {
+    return false;
+  }
+
   isShowing(): boolean {
     return this.showing;
   }
+
+  cancelPendingRetry(): void {}
 
   load(): void {
     this.host.onChange();

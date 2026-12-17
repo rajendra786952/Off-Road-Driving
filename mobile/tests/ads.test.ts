@@ -74,6 +74,16 @@ test('interstitial: returning to the menu needs two runs without an ad, and ther
   }
   assert.equal(f.interstitialsShown, RULES.maxPerSession);
   assert.equal(f.shouldShowInterstitial('menuReturn'), false, 'session cap reached');
+  assert.equal(f.canPreloadInterstitial(), false, 'no preload after session cap');
+});
+
+test('interstitial: preloads only once close to eligibility', () => {
+  const { f, wait } = clocked();
+  assert.equal(f.canPreloadInterstitial(), false, 'too early during startup grace');
+  wait(50);
+  assert.equal(f.canPreloadInterstitial(), false, 'no runs or levels ended yet');
+  f.onRunEnded();
+  assert.equal(f.canPreloadInterstitial(), true, 'one run away from menuReturn threshold');
 });
 
 test('ad units: test units unless a well-formed production ID is supplied and allowed', () => {
@@ -185,4 +195,21 @@ test('extra life: offered once, only after the free continues are used', () => {
   die();
   assert.equal(w.canRevive(), false, 'only one extra life per run');
   assert.equal(w.revive(), false);
+});
+
+test('rewarded refuel & recover: works on out-of-fuel even before a checkpoint, once per run', () => {
+  const w = new GameWorld(getLevel(1), getVehicle('mountain-jeep'), defaultUpgrades());
+  for (let i = 0; i < 60; i++) w.step(true, false);
+  w.fuel = 0.2;
+  for (let i = 0; i < 1500 && w.state === 'playing'; i++) w.step(true, false);
+  assert.equal(w.state, 'ending');
+  assert.equal(w.endReason, 'fuel');
+  assert.equal(w.canAdRefuelOrRecover(), true);
+  assert.equal(w.adRefuelOrRecover(), true);
+  assert.equal(w.state, 'playing');
+  assert.ok(w.fuel >= w.fuelMax * 0.59, 'tank refueled');
+  w.fuel = 0.2;
+  for (let i = 0; i < 1500 && w.state === 'playing'; i++) w.step(true, false);
+  assert.equal(w.canAdRefuelOrRecover(), false, 'only once per run');
+  assert.equal(w.adRefuelOrRecover(), false);
 });

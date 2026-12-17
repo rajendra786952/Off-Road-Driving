@@ -18,13 +18,14 @@ import { getVehicle, paintSpec } from '../data/vehicles';
 import { paintOf, recordRun, upgradesOf, type Reward } from '../state/save';
 import { commitSave, getState, navigate, startLevel } from '../state/store';
 import { play, startEngine, stopEngine, updateEngine } from '../audio/sound';
-import { AdMobManager, useRewardedReady } from '../ads/AdMobManager';
+import { AdMobManager, useRewardedStatus } from '../ads/AdMobManager';
 import type { InterstitialTrigger } from '../ads/AdFrequencyManager';
 import { watchAdForReward } from '../ads/rewards';
 // Play Games temporarily disabled
 // import { syncRunToPlayGames } from '../games/PlayGamesMilestones';
 import { grantCoins } from '../state/save';
 import { Bar, Btn, C, Coins, Stars, fmt, s as ks } from '../ui/kit';
+import { FLIP_DIAL_SIZE, FlipDialArt, MetallicPedalArt, PEDAL_H, PEDAL_W } from '../ui/OffroadControls';
 import { StuntHud } from './StuntHud';
 
 type Phase = 'playing' | 'paused' | 'result';
@@ -58,7 +59,7 @@ const END_TEXT: Record<string, { title: string; tip: string }> = {
 
 function buzz(kind: 'light' | 'heavy'): void {
   if (!getState().save.settings.vibration || Platform.OS === 'web') return;
-  Haptics.impactAsync(kind === 'heavy' ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  Haptics.impactAsync(kind === 'heavy' ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light).catch(() => { });
 }
 
 // ------------------------------------------------------------------ toast
@@ -82,8 +83,22 @@ const Toast = memo(
       },
     }));
     return (
-      <Animated.View pointerEvents="none" style={[st.toast, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }]}>
-        <Text style={[st.toastText, { color: msg.color }]}>{msg.text}</Text>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          st.toast,
+          {
+            opacity: a,
+            transform: [
+              { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+              { scale: a.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0.82, 1.08, 1] }) },
+            ],
+          },
+        ]}
+      >
+        <View style={st.toastPill}>
+          <Text style={[st.toastText, { color: msg.color }]}>{msg.text}</Text>
+        </View>
       </Animated.View>
     );
   }),
@@ -146,48 +161,63 @@ const HudView = memo(function HudView({ worldRef, perfRef, title, showFps }: { w
   );
 });
 
-// ------------------------------------------------------------------ pedals
+// ------------------------------------------------------------------ pedals (SVG MetallicPedal)
+const PEDAL_EDGE = 18;
 const Pedal = memo(function Pedal({ label, value, side, faint }: { label: string; value: Animated.Value; side: 'left' | 'right'; faint: boolean }) {
   const insets = useSafeAreaInsets();
-  const edge = side === 'left' ? { left: insets.left + 22 } : { right: insets.right + 22 };
+  const isBrake = side === 'left';
   return (
     <Animated.View
       pointerEvents="none"
       style={[
-        st.pedal,
-        edge,
-        { bottom: insets.bottom + 18, backgroundColor: side === 'left' ? '#b8412f' : '#2f9e55' },
-        { opacity: value.interpolate({ inputRange: [0, 1], outputRange: [faint ? 0.3 : 0.6, 0.98] }), transform: [{ scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.93] }) }] },
+        st.pedalWrap,
+        isBrake ? { left: insets.left + PEDAL_EDGE } : { right: insets.right + PEDAL_EDGE },
+        {
+          bottom: insets.bottom + 16,
+          opacity: value.interpolate({ inputRange: [0, 1], outputRange: [faint ? 0.45 : 0.94, 1] }),
+          transform: [
+            { translateY: value.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) },
+            { scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) },
+          ],
+        },
       ]}
     >
-      <Text style={st.pedalText}>{label === 'GAS' ? 'GAS ▶' : '◀ BRAKE'}</Text>
+      <MetallicPedalArt label={label} variant={isBrake ? 'brake' : 'gas'} width={PEDAL_W} height={PEDAL_H} />
     </Animated.View>
   );
 });
 
-// ------------------------------------------------------------------ flip buttons
-const FLIP_BTN_W = 100;
-/** Distance from the screen edge to the flip button: the pedal (22 + 132) and a gap. */
-const FLIP_EDGE = 164;
+// ------------------------------------------------------------------ flip dials (SVG FlipDialButton)
+const FLIP_BTN_W = FLIP_DIAL_SIZE;
+/** Distance from the screen edge to the flip dial: 18px margin + 128px pedal + 12px gap. */
+const FLIP_EDGE = PEDAL_EDGE + PEDAL_W + 12;
 /** Rotates the car while it is in the air (front: nose down, back: nose up). Does nothing on the ground. */
 const FlipButton = memo(function FlipButton({ label, value, side }: { label: string; value: Animated.Value; side: 'left' | 'right' }) {
   const insets = useSafeAreaInsets();
+  const isBack = label === 'BACK FLIP';
   return (
     <Animated.View
       pointerEvents="none"
       style={[
-        st.flipBtn,
+        st.flipWrap,
         side === 'left' ? { left: insets.left + FLIP_EDGE } : { right: insets.right + FLIP_EDGE },
-        { bottom: insets.bottom + 18, opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1] }), transform: [{ scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] }) }] },
+        {
+          bottom: insets.bottom + 16,
+          opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }),
+          transform: [
+            { translateY: value.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) },
+            { scale: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] }) },
+          ],
+        },
       ]}
     >
-      <Text style={st.flipBtnText}>{label === 'BACK FLIP' ? '↺ BACK FLIP' : 'FRONT FLIP ↻'}</Text>
+      <FlipDialArt direction={isBack ? 'back' : 'front'} size={FLIP_DIAL_SIZE} />
     </Animated.View>
   );
 });
 
 // ------------------------------------------------------------------ screen
-export default function GameScreen({ levelId }: { levelId: number }) {
+export default function GameScreen({ levelId, testVehicleId }: { levelId: number; testVehicleId?: string }) {
   const level = getLevel(levelId);
   const insets = useSafeAreaInsets();
   const settings = getState().save.settings;
@@ -209,17 +239,21 @@ export default function GameScreen({ levelId }: { levelId: number }) {
   const picture = useSharedValue<SkPicture>(emptyPicture());
 
   const [phase, setPhaseState] = useState<Phase>('playing');
-  const [outcome, setOutcome] = useState<{ result: RunResult; reward: Reward; canContinue: boolean; canRevive: boolean; continues: number } | null>(null);
+  const [outcome, setOutcome] = useState<{ result: RunResult; reward: Reward; canContinue: boolean; canRevive: boolean; canAdContinue: boolean; continues: number } | null>(null);
   const [doubled, setDoubled] = useState(false);
+  const [reviveCountdown, setReviveCountdown] = useState<number | null>(null);
+  const [countdownPaused, setCountdownPaused] = useState(false);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const restartRef = useRef<(() => void) | null>(null);
   const leaving = useRef(false);
-  const rewardedReady = useRewardedReady();
+  const { ready: rewardedReady, loading: rewardedLoading } = useRewardedStatus();
 
   const setPhase = useCallback((p: Phase) => {
     phaseRef.current = p;
     setPhaseState(p);
   }, []);
 
-  /** Bank the run's coins and progress exactly once. */
+  /** Bank the run's coins and progress once (never permanently unlock a Garage test-drive car). */
   const commit = useCallback(() => {
     const w = worldRef.current;
     if (committed.current || !w) return;
@@ -235,9 +269,25 @@ export default function GameScreen({ levelId }: { levelId: number }) {
 
   // ---------------------------------------------------------------- world + loop
   useEffect(() => {
-    const save = getState().save;
-    const car = paintSpec(getVehicle(save.selectedVehicle), paintOf(save, save.selectedVehicle).sel);
     let endTimer: ReturnType<typeof setTimeout> | null = null;
+    let alive = true;
+    let acc = 0;
+
+    function showResult() {
+      const world = worldRef.current;
+      if (!world) return;
+      const result = world.result();
+      const { reward } = recordRun(getState().save, levelId, result);
+      const canContinue = world.canContinue();
+      const canRevive = world.canRevive();
+      const canAdContinue = world.canAdRefuelOrRecover();
+      // while the run can still go on (free continue, extra life, or refuel) nothing is banked yet
+      if (!canContinue && !canRevive && !canAdContinue) commit();
+      setOutcome({ result, reward, canContinue, canRevive, canAdContinue, continues: world.continuesLeft });
+      setReviveCountdown(!result.win && (canRevive || canAdContinue) ? 5 : null);
+      setCountdownPaused(false);
+      setPhase('result');
+    }
 
     const onEvent = (e: GameEvent) => {
       rendererRef.current?.onEvent(e);
@@ -254,7 +304,9 @@ export default function GameScreen({ levelId }: { levelId: number }) {
             if (e.grade === 'perfect') play('checkpoint', 120);
             if ((e.multiplier ?? 1) >= 2) play('win', 400);
             if (e.points) buzz('light');
-            toast.current?.show(e.text, e.grade === 'perfect' ? C.gold : C.greenHi);
+            const pts = e.points ?? 0;
+            const label = pts > 0 && !e.text.includes('+') ? `+${pts} ${e.text.replace(/!+$/, '')}!` : e.text;
+            toast.current?.show(label, e.grade === 'perfect' ? C.gold : C.greenHi);
           }
           break;
         case 'damage': if (e.added > 0) buzz('heavy'); break;
@@ -278,74 +330,89 @@ export default function GameScreen({ levelId }: { levelId: number }) {
       }
     };
 
-    const world = new GameWorld(level, car, upgradesOf(save, car.id), onEvent);
-    const renderer = new SceneRenderer(world);
-    worldRef.current = world;
-    rendererRef.current = renderer;
-    committed.current = false;
-
-    const devBot = newBot();
-    if (__DEV__) {
-      // debugging aid (development builds only): step and draw the run by hand
-      (globalThis as Record<string, unknown>).__tt = {
-        world,
-        renderer,
-        size: size.current,
-        /** let the test driver play n steps */
-        drive(n: number) {
-          for (let i = 0; i < n && world.state === 'playing'; i++) {
-            const c = botControls(world, devBot);
-            world.step(c.gas, c.brake, c.front, c.back);
-          }
-        },
-        /** milliseconds per drawn frame (draw + flush, no image encoding) while the test driver plays on */
-        bench(frames = 120, w = 1280, h = 720): { median: number; p95: number } | undefined {
-          const surface = Skia.Surface.Make(w, h);
-          if (!surface) return undefined;
-          const times: number[] = [];
-          for (let i = 0; i < frames; i++) {
-            for (let k = 0; k < 3 && world.state === 'playing'; k++) {
-              const c = botControls(world, devBot);
-              world.step(c.gas, c.brake, c.front, c.back);
-            }
-            const t0 = performance.now();
-            renderer.update(16.7, w, h);
-            renderer.draw(surface.getCanvas(), w, h, i * 16.7);
-            surface.flush();
-            times.push(performance.now() - t0);
-          }
-          times.sort((a, b) => a - b);
-          return { median: times[Math.floor(frames / 2)], p95: times[Math.floor(frames * 0.95)] };
-        },
-        snapshot(w = 960, h = 540, t = 0): string | undefined {
-          renderer.update(16.7, w, h);
-          const surface = Skia.Surface.Make(w, h);
-          if (!surface) return undefined;
-          renderer.draw(surface.getCanvas(), w, h, t);
-          surface.flush();
-          return surface.makeImageSnapshot().encodeToBase64();
-        },
-      };
-    }
-
-    function showResult() {
-      const result = world.result();
-      const { reward } = recordRun(getState().save, levelId, result);
-      const canContinue = world.canContinue();
-      const canRevive = world.canRevive();
-      // while the run can still go on (free continue or extra life) nothing is banked yet
-      if (!canContinue && !canRevive) commit();
-      setOutcome({ result, reward, canContinue, canRevive, continues: world.continuesLeft });
-      setPhase('result');
-    }
-
-    let raf = 0;
-    let acc = 0;
-    let alive = true;
     const pacer = new FramePacer(getState().save.settings.frameRate);
     pacerRef.current = pacer;
     perfRef.current.target = pacer.target;
-    renderer.lite = pacer.target === 30;
+    const devBot = newBot();
+
+    const spawnRun = () => {
+      if (endTimer) {
+        clearTimeout(endTimer);
+        endTimer = null;
+      }
+      rendererRef.current?.dispose();
+      worldRef.current?.destroy();
+      const save = getState().save;
+      const carId = testVehicleId ?? save.selectedVehicle;
+      const car = paintSpec(getVehicle(carId), paintOf(save, carId).sel);
+      const nextWorld = new GameWorld(level, car, upgradesOf(save, car.id), onEvent);
+      const nextRenderer = new SceneRenderer(nextWorld);
+      nextRenderer.lite = pacer.target === 30;
+      worldRef.current = nextWorld;
+      rendererRef.current = nextRenderer;
+      committed.current = false;
+      leaving.current = false;
+      controls.current.gas = controls.current.brake = controls.current.front = controls.current.back = false;
+      gasAnim.setValue(0);
+      brakeAnim.setValue(0);
+      frontAnim.setValue(0);
+      backAnim.setValue(0);
+      acc = 0;
+      pacer.resume();
+      setOutcome(null);
+      setReviveCountdown(null);
+      setCountdownPaused(false);
+      setDoubled(false);
+      setPhase('playing');
+      if (save.settings.sound) startEngine();
+
+      if (__DEV__) {
+        // debugging aid (development builds only): step and draw the run by hand
+        (globalThis as Record<string, unknown>).__tt = {
+          world: nextWorld,
+          renderer: nextRenderer,
+          size: size.current,
+          /** let the test driver play n steps */
+          drive(n: number) {
+            for (let i = 0; i < n && nextWorld.state === 'playing'; i++) {
+              const c = botControls(nextWorld, devBot);
+              nextWorld.step(c.gas, c.brake, c.front, c.back);
+            }
+          },
+          /** milliseconds per drawn frame (draw + flush, no image encoding) while the test driver plays on */
+          bench(frames = 120, w = 1280, h = 720): { median: number; p95: number } | undefined {
+            const surface = Skia.Surface.Make(w, h);
+            if (!surface) return undefined;
+            const times: number[] = [];
+            for (let i = 0; i < frames; i++) {
+              for (let k = 0; k < 3 && nextWorld.state === 'playing'; k++) {
+                const c = botControls(nextWorld, devBot);
+                nextWorld.step(c.gas, c.brake, c.front, c.back);
+              }
+              const t0 = performance.now();
+              nextRenderer.update(16.7, w, h);
+              nextRenderer.draw(surface.getCanvas(), w, h, i * 16.7);
+              surface.flush();
+              times.push(performance.now() - t0);
+            }
+            times.sort((a, b) => a - b);
+            return { median: times[Math.floor(frames / 2)], p95: times[Math.floor(frames * 0.95)] };
+          },
+          snapshot(w = 960, h = 540, t = 0): string | undefined {
+            nextRenderer.update(16.7, w, h);
+            const surface = Skia.Surface.Make(w, h);
+            if (!surface) return undefined;
+            nextRenderer.draw(surface.getCanvas(), w, h, t);
+            surface.flush();
+            return surface.makeImageSnapshot().encodeToBase64();
+          },
+        };
+      }
+    };
+
+    restartRef.current = spawnRun;
+    spawnRun();
+
     // Every frame makes a new picture. The last few are released by hand: they hold native
     // memory the JavaScript garbage collector cannot see, so it would let them pile up.
     const old: SkPicture[] = [];
@@ -360,11 +427,14 @@ export default function GameScreen({ levelId }: { levelId: number }) {
     let mFrames = 0;
     let mWorst = 0;
     let mSince = 0;
+    let raf = 0;
     const frame = (t: number) => {
       if (!alive) return;
       raf = requestAnimationFrame(frame);
+      const world = worldRef.current;
+      const renderer = rendererRef.current;
       const { w, h } = size.current;
-      if (w === 0 || phaseRef.current === 'paused') {
+      if (!world || !renderer || w === 0 || phaseRef.current === 'paused') {
         pacer.resume();
         return;
       }
@@ -429,23 +499,57 @@ export default function GameScreen({ levelId }: { levelId: number }) {
       }
     };
     raf = requestAnimationFrame(frame);
-    if (getState().save.settings.sound) startEngine();
 
     return () => {
       alive = false;
+      restartRef.current = null;
       cancelAnimationFrame(raf);
       if (endTimer) clearTimeout(endTimer);
       stopEngine();
       commit(); // leaving in any way keeps the coins collected so far
-      renderer.dispose();
-      world.destroy();
+      rendererRef.current?.dispose();
+      worldRef.current?.destroy();
       worldRef.current = null;
       rendererRef.current = null;
       if (__DEV__) delete (globalThis as Record<string, unknown>).__tt;
     };
-    // one world per mount: the screen is remounted (keyed) for every new run
+    // one loop per mount; RETRY / RESTART call spawnRun() in-place for zero transition lag
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Gentle pulse animation on "2x COINS" only when the result button is active & ad is ready
+  useEffect(() => {
+    const active = phase === 'result' && Boolean(outcome?.result.win && !doubled && rewardedReady && (outcome?.reward.total ?? 0) > 0);
+    if (!active) {
+      pulseAnim.stopAnimation();
+      pulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.045, duration: 650, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      pulseAnim.setValue(1);
+    };
+  }, [phase, outcome, doubled, rewardedReady, pulseAnim]);
+
+  // 5-second second-chance prompt countdown before revealing the Game Over screen
+  useEffect(() => {
+    if (phase !== 'result' || reviveCountdown === null || countdownPaused) return;
+    if (reviveCountdown <= 0) {
+      setReviveCountdown(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setReviveCountdown((n) => (n !== null && n > 1 ? n - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [phase, reviveCountdown, countdownPaused]);
 
   // ---------------------------------------------------------------- ads
   // Ads are only ever requested or shown while the car is NOT being driven.
@@ -466,6 +570,18 @@ export default function GameScreen({ levelId }: { levelId: number }) {
     [commit],
   );
 
+  /** Instant in-place retry: bank if needed, honor interstitial rules, then reset world/renderer on the next frame. */
+  const restartRun = useCallback(
+    async (trigger: InterstitialTrigger | null) => {
+      if (leaving.current) return;
+      leaving.current = true;
+      commit();
+      if (trigger) await AdMobManager.maybeShowInterstitial(trigger);
+      restartRef.current?.();
+    },
+    [commit],
+  );
+
   const doubleCoins = useCallback(() => {
     const amount = outcome?.reward.total ?? 0;
     watchAdForReward(() => {
@@ -475,17 +591,22 @@ export default function GameScreen({ levelId }: { levelId: number }) {
     });
   }, [doubled, outcome]);
 
-  const extraLife = useCallback(() => {
-    watchAdForReward(() => {
+  const extraLife = useCallback(async () => {
+    const reason = outcome?.result.reason;
+    setCountdownPaused(true);
+    const granted = await watchAdForReward(() => {
       const w = worldRef.current;
-      if (!w || !w.revive()) return null;
+      if (!w || (!w.revive() && !w.adRefuelOrRecover())) return null;
       rendererRef.current?.resetCamera();
+      setReviveCountdown(null);
       setOutcome(null);
       if (getState().save.settings.sound) startEngine();
       setPhase('playing');
-      return 'Extra life! Back at the checkpoint';
+      return reason === 'fuel' ? 'Tank refueled! Keep driving' : 'Extra life! Back on track';
     });
-  }, [setPhase]);
+    setCountdownPaused(false);
+    if (!granted) setReviveCountdown(null);
+  }, [outcome, setPhase]);
 
   // ---------------------------------------------------------------- pause / resume / back
   const pause = useCallback(() => {
@@ -592,17 +713,17 @@ export default function GameScreen({ levelId }: { levelId: number }) {
   const mouse =
     Platform.OS === 'web'
       ? {
-          onMouseDown: (e: { nativeEvent: { pageX: number } }) => {
-            const left = e.nativeEvent.pageX < size.current.w / 2;
-            controls.current[left ? 'brake' : 'gas'] = true;
-            (left ? brakeAnim : gasAnim).setValue(1);
-          },
-          onMouseUp: () => {
-            controls.current.gas = controls.current.brake = false;
-            gasAnim.setValue(0);
-            brakeAnim.setValue(0);
-          },
-        }
+        onMouseDown: (e: { nativeEvent: { pageX: number } }) => {
+          const left = e.nativeEvent.pageX < size.current.w / 2;
+          controls.current[left ? 'brake' : 'gas'] = true;
+          (left ? brakeAnim : gasAnim).setValue(1);
+        },
+        onMouseUp: () => {
+          controls.current.gas = controls.current.brake = false;
+          gasAnim.setValue(0);
+          brakeAnim.setValue(0);
+        },
+      }
       : {};
 
   const hasNext = levelId < LEVEL_COUNT;
@@ -638,53 +759,100 @@ export default function GameScreen({ levelId }: { levelId: number }) {
       {phase === 'paused' ? (
         <Panel title="PAUSED" sub={THEMES[level.theme].name}>
           <Btn label="RESUME" onPress={resume} style={st.wide} />
-          <Btn label="RESTART" color={C.blue} onPress={() => leave(() => startLevel(levelId), null)} style={st.wide} />
+          <Btn label="RESTART" color={C.blue} onPress={() => restartRun(null)} style={st.wide} />
           <Btn label="QUIT" color={C.red} onPress={() => leave(() => navigate({ name: 'levels' }), 'menuReturn')} style={st.wide} />
         </Panel>
       ) : null}
 
-      {phase === 'result' && o ? (
+      {phase === 'result' && o && reviveCountdown !== null && !o.result.win && (o.canRevive || o.canAdContinue) ? (
+        <Panel title={o.result.reason === 'fuel' ? 'OUT OF FUEL!' : 'SECOND CHANCE!'} sub={`${level.id}. ${level.name}`}>
+          <Text style={st.countdownNum}>{reviveCountdown}s</Text>
+          <View style={st.countdownBar}>
+            <Bar value={reviveCountdown / 5} color={C.orange} height={10} />
+          </View>
+          <Text style={st.tip}>
+            {o.result.reason === 'fuel'
+              ? 'Watch Ad to Refuel & Continue at Checkpoint!'
+              : 'Watch Ad to Recover & Continue at Checkpoint!'}
+          </Text>
+          <Btn
+            label={o.result.reason === 'fuel' ? 'REFUEL & CONTINUE' : 'CONTINUE AT CHECKPOINT'}
+            sub={rewardedReady ? 'watch short ad to keep going' : rewardedLoading ? 'loading ad...' : 'ad unavailable'}
+            color={C.orange}
+            disabled={!rewardedReady}
+            onPress={extraLife}
+            style={st.wide}
+          />
+          <Btn label="SKIP" color={C.grey} small onPress={() => setReviveCountdown(null)} style={st.wide} />
+        </Panel>
+      ) : null}
+
+      {phase === 'result' && o && reviveCountdown === null ? (
         <Panel wide title={o.result.win ? 'LEVEL COMPLETE' : END_TEXT[o.result.reason]?.title ?? 'CRASHED'} sub={`${level.id}. ${level.name}`}>
           <View style={st.resultRow}>
-          <View style={st.resultInfo}>
-          {o.result.win ? <Stars n={o.result.stars} size={40} /> : <Text style={st.line}>Progress: {Math.floor(o.result.progress * 100)}%</Text>}
-          <Text style={st.line}>
-            Coins: {o.result.coins} / {o.result.totalCoins}   (+{fmt(o.reward.coinValue)})
-          </Text>
-          {o.reward.flipBonus > 0 ? (
-            <Text style={[st.line, { color: C.gold }]}>Flip bonus: +{fmt(o.reward.flipBonus)} coins ({o.result.frontFlips + o.result.backFlips} flips)</Text>
-          ) : null}
-          {o.result.stuntScore > 0 ? (
-            <Text style={[st.line, { color: C.gold }]}>
-              Stunt score {fmt(o.result.stuntScore)} (front flips {o.result.frontFlips}, back flips {o.result.backFlips})
-            </Text>
-          ) : null}
-          {o.result.stuntBonus > 0 ? <Text style={[st.line, { color: C.greenHi }]}>Stunts and checkpoints: +{fmt(o.result.stuntBonus)} (included)</Text> : null}
-          {o.result.win ? <Text style={[st.line, { color: C.greenHi }]}>{o.reward.firstTime ? 'Level bonus' : 'Replay bonus'}: +{fmt(o.reward.bonus)}</Text> : null}
-          <Text style={st.total}>{o.result.win ? 'Total earned' : 'Coins kept'}: +{fmt(o.reward.total)}</Text>
-          {!o.result.win ? <Text style={st.tip}>{END_TEXT[o.result.reason]?.tip}</Text> : null}
-          {o.result.win && o.reward.unlockedNext ? <Text style={st.tip}>Level {levelId + 1} unlocked</Text> : null}
-          </View>
-          <View style={st.resultBtns}>
-          {o.result.win && rewardedReady && !doubled && o.reward.total > 0 ? (
-            <Btn label={`DOUBLE IT: +${fmt(o.reward.total)}`} sub="watch a short ad" color={C.orange} onPress={doubleCoins} style={st.wide} />
-          ) : null}
-          {!o.result.win && o.canRevive && rewardedReady ? (
-            <Btn label="EXTRA LIFE" sub="watch a short ad, restart at the checkpoint" color={C.orange} onPress={extraLife} style={st.wide} />
-          ) : null}
-          <View style={st.btnRow}>
-            {o.canContinue ? (
-              <Btn label="CONTINUE" sub={`from checkpoint (${o.continues} left)`} onPress={continueRun} style={st.flex} />
-            ) : o.result.win && hasNext ? (
-              <Btn label="NEXT" onPress={() => leave(() => startLevel(levelId + 1), 'levelComplete')} style={st.flex} />
-            ) : null}
-            <Btn label="RETRY" color={C.blue} onPress={() => leave(() => startLevel(levelId), null)} style={st.flex} />
-          </View>
-          <View style={st.btnRow}>
-            <Btn label="GARAGE" color={C.grey} small onPress={() => leave(() => navigate({ name: 'garage' }), o.result.win ? 'levelComplete' : 'menuReturn')} style={st.flex} />
-            <Btn label="LEVELS" color={C.grey} small onPress={() => leave(() => navigate({ name: 'levels' }), o.result.win ? 'levelComplete' : 'menuReturn')} style={st.flex} />
-          </View>
-          </View>
+            <View style={st.resultInfo}>
+              {o.result.win ? <Stars n={o.result.stars} size={40} /> : <Text style={st.line}>Progress: {Math.floor(o.result.progress * 100)}%</Text>}
+              <Text style={st.line}>
+                Coins: {o.result.coins} / {o.result.totalCoins}   (+{fmt(o.reward.coinValue)})
+              </Text>
+              {o.reward.flipBonus > 0 ? (
+                <Text style={[st.line, { color: C.gold }]}>Flip bonus: +{fmt(o.reward.flipBonus)} coins ({o.result.frontFlips + o.result.backFlips} flips)</Text>
+              ) : null}
+              {o.result.stuntScore > 0 ? (
+                <Text style={[st.line, { color: C.gold }]}>
+                  Stunt score {fmt(o.result.stuntScore)} (front flips {o.result.frontFlips}, back flips {o.result.backFlips})
+                </Text>
+              ) : null}
+              {o.result.stuntBonus > 0 ? <Text style={[st.line, { color: C.greenHi }]}>Stunts and checkpoints: +{fmt(o.result.stuntBonus)} (included)</Text> : null}
+              {o.result.win ? <Text style={[st.line, { color: C.greenHi }]}>{o.reward.firstTime ? 'Level bonus' : 'Replay bonus'}: +{fmt(o.reward.bonus)}</Text> : null}
+              <Text style={st.total}>{o.result.win ? 'Total earned' : 'Coins kept'}: +{fmt(o.reward.total)}</Text>
+              {!o.result.win ? <Text style={st.tip}>{END_TEXT[o.result.reason]?.tip}</Text> : null}
+              {o.result.win && o.reward.unlockedNext ? <Text style={st.tip}>Level {levelId + 1} unlocked</Text> : null}
+            </View>
+            <View style={st.resultBtns}>
+              {o.result.win && !doubled && o.reward.total > 0 ? (
+                <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+                  <Btn
+                    label={`2x COINS (+${fmt(o.reward.total)})`}
+                    sub={rewardedReady ? 'watch ad for 2x coins' : rewardedLoading ? 'loading ad...' : 'ad unavailable'}
+                    color={C.orange}
+                    disabled={!rewardedReady}
+                    onPress={doubleCoins}
+                    style={st.wide}
+                  />
+                </Animated.View>
+              ) : null}
+              {!o.result.win && (o.canRevive || o.canAdContinue) ? (
+                <Btn
+                  label={o.result.reason === 'fuel' ? 'REFUEL & CONTINUE' : 'EXTRA LIFE'}
+                  sub={
+                    rewardedReady
+                      ? o.result.reason === 'fuel'
+                        ? 'watch ad to refill 60% fuel'
+                        : 'watch ad to recover & continue'
+                      : rewardedLoading
+                        ? 'loading ad...'
+                        : 'ad unavailable'
+                  }
+                  color={C.orange}
+                  disabled={!rewardedReady}
+                  onPress={extraLife}
+                  style={st.wide}
+                />
+              ) : null}
+              <View style={st.btnRow}>
+                {o.canContinue ? (
+                  <Btn label="CONTINUE" sub={`from checkpoint (${o.continues} left)`} onPress={continueRun} style={st.flex} />
+                ) : o.result.win && hasNext ? (
+                  <Btn label="NEXT" onPress={() => leave(() => startLevel(levelId + 1), 'levelComplete')} style={st.flex} />
+                ) : null}
+                <Btn label="RETRY" color={C.blue} onPress={() => restartRun('menuReturn')} style={st.flex} />
+              </View>
+              <View style={st.btnRow}>
+                <Btn label="GARAGE" color={C.grey} small onPress={() => leave(() => navigate({ name: 'garage' }), o.result.win ? 'levelComplete' : 'menuReturn')} style={st.flex} />
+                <Btn label="LEVELS" color={C.grey} small onPress={() => leave(() => navigate({ name: 'levels' }), o.result.win ? 'levelComplete' : 'menuReturn')} style={st.flex} />
+              </View>
+            </View>
           </View>
         </Panel>
       ) : null}
@@ -742,12 +910,20 @@ const st = StyleSheet.create({
   hudDim: { color: '#e6edf2', fontSize: 12, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 3 },
   fuelBar: { flex: 1, flexDirection: 'row', borderWidth: 2, borderColor: 'rgba(14,26,34,0.85)', borderRadius: 9 },
   progress: { flexDirection: 'row', width: '70%', maxWidth: 320, marginVertical: 4, borderWidth: 2, borderColor: 'rgba(14,26,34,0.85)', borderRadius: 6 },
-  toast: { position: 'absolute', top: '24%', left: 0, right: 0, alignItems: 'center' },
-  toastText: { fontSize: 22, fontWeight: '900', textShadowColor: '#000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
-  flipBtn: { position: 'absolute', width: FLIP_BTN_W, height: 92, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#7a4fd6', borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
-  flipBtnText: { color: '#fff', fontSize: 12, fontWeight: '900', textAlign: 'center', paddingHorizontal: 4 },
-  pedal: { position: 'absolute', width: 132, height: 92, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
-  pedalText: { color: '#ffffff', fontSize: 21, fontWeight: '900', letterSpacing: 1 },
+  toast: { position: 'absolute', top: '22%', left: 0, right: 0, alignItems: 'center' },
+  toastPill: {
+    backgroundColor: 'rgba(10,18,26,0.72)',
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+  },
+  toastText: { fontSize: 21, fontWeight: '900', letterSpacing: 0.5, textShadowColor: '#000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
+  flipWrap: { position: 'absolute', width: FLIP_BTN_W, height: FLIP_DIAL_SIZE, justifyContent: 'center', alignItems: 'center' },
+  pedalWrap: { position: 'absolute', width: PEDAL_W, height: PEDAL_H, justifyContent: 'center', alignItems: 'center' },
+  countdownNum: { color: C.gold, fontSize: 32, fontWeight: '900', marginTop: 4 },
+  countdownBar: { alignSelf: 'stretch', marginVertical: 8, borderRadius: 7, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)' },
   pause: { position: 'absolute', width: 44, height: 44, borderRadius: 12, backgroundColor: 'rgba(14,26,34,0.7)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   pauseBar: { width: 6, height: 18, borderRadius: 2, backgroundColor: '#ffffff', marginHorizontal: 3 },
   scrim: { backgroundColor: 'rgba(5,10,14,0.62)', alignItems: 'center', justifyContent: 'center', padding: 12 },

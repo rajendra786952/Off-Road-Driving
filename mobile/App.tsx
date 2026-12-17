@@ -10,6 +10,7 @@ import { goBack, loadSave, getState, useStore } from './src/state/store';
 import { installDevHooks } from './src/dev/hooks';
 import { initAudio, setAudioActive } from './src/audio/sound';
 import { AdMobManager } from './src/ads/AdMobManager';
+import { BannerAd } from './src/ads/BannerAd';
 // Play Games temporarily disabled
 // import { getPlayGamesState, initializeGooglePlayGames } from './src/games/PlayGamesService';
 import { SimAdOverlay } from './src/ads/simAd';
@@ -59,7 +60,7 @@ export default function App() {
   if (!loaded) screen = <View style={st.center}><ActivityIndicator color={C.gold} size="large" /></View>;
   else if (route.name === 'game') {
     key = `game-${route.run}`; // a new run is a new screen: fresh world, fresh state
-    screen = <GameScreen key={key} levelId={route.levelId} />;
+    screen = <GameScreen key={key} levelId={route.levelId} testVehicleId={route.testVehicleId} />;
   } else if (route.name === 'levels') screen = <LevelsScreen />;
   else if (route.name === 'garage') screen = <GarageScreen />;
   else if (route.name === 'settings') screen = <SettingsScreen />;
@@ -70,6 +71,7 @@ export default function App() {
       <View style={st.root}>
         <StatusBar hidden />
         <Transition id={key}>{screen}</Transition>
+        {loaded && (route.name === 'home' || route.name === 'levels' || route.name === 'garage') ? <BannerAd /> : null}
         <NoticeHost />
         {__DEV__ ? <SimAdOverlay /> : null}
       </View>

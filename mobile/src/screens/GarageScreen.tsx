@@ -6,9 +6,9 @@ import {
   MAX_UPGRADE, PAINTS, SERIES_NAMES, STAT_NAMES, STYLE_LABEL, STYLE_ORDER, UPGRADE_HINT, UPGRADE_KEYS, UPGRADE_LABEL, VEHICLES,
   adUnlockCost, displayStats, getVehicle, paintSpec, upgradeCost, type CarStyle, type UpgradeKey, type VehicleSpec,
 } from '../data/vehicles';
-import { buyUpgrade, buyVehicle, choosePaint, grantCarAd, paintOf, selectVehicle, upgradesOf } from '../state/save';
-import { commitSave, getState, useStore } from '../state/store';
-import { useRewardedReady } from '../ads/AdMobManager';
+import { buyUpgrade, buyVehicle, choosePaint, freeCoinsAmount, grantCarAd, grantCoins, highestUnlocked, paintOf, selectVehicle, upgradesOf } from '../state/save';
+import { commitSave, getState, startLevel, useStore } from '../state/store';
+import { useRewardedStatus } from '../ads/AdMobManager';
 import { watchAdForReward } from '../ads/rewards';
 import { play } from '../audio/sound';
 import { Bar, Btn, C, Coins, Screen, fmt, s as ks } from '../ui/kit';
@@ -30,7 +30,8 @@ export default function GarageScreen() {
   const [filter, setFilter] = useState<Filter>('all');
   const [tab, setTab] = useState<Tab>('stats');
   const [viewId, setViewId] = useState(save.selectedVehicle);
-  const rewardedReady = useRewardedReady();
+  const { ready: rewardedReady, loading: rewardedLoading } = useRewardedStatus();
+  const freeCoins = freeCoinsAmount(save);
 
   const cars = useMemo(
     () => VEHICLES.filter((v) => (filter === 'all' ? true : filter === 'owned' ? save.unlockedVehicles.includes(v.id) : v.style === filter)),
@@ -83,6 +84,18 @@ export default function GarageScreen() {
       if (!r || !commitSave(r.save)) return null;
       return r.unlocked ? `${base.name} unlocked!` : `${r.watched} / ${r.needed} ads watched for the ${base.name}`;
     });
+  const watchToTestDrive = () =>
+    watchAdForReward(() => {
+      const lv = highestUnlocked(getState().save);
+      startLevel(lv, base.id);
+      return `Test driving ${base.name}!`;
+    });
+  const watchForUpgradeCoins = () =>
+    watchAdForReward(() => {
+      const amount = freeCoinsAmount(getState().save);
+      return commitSave(grantCoins(getState().save, amount)) ? `+${fmt(amount)} coins added` : null;
+    });
+  const needsUpgradeCoins = owned && UPGRADE_KEYS.some((k) => ups[k] < MAX_UPGRADE && save.coins < upgradeCost(k, ups[k]));
 
   const narrow = width < 620; // a phone held upright, or a very small window
   const midW = narrow ? width - 24 : (width - LIST_W - 44) * 0.46;
@@ -162,7 +175,12 @@ export default function GarageScreen() {
       {!owned && adNeeded > 0 ? (
         <View style={[ks.row, st.adRow]}>
           <Text style={st.adText}>Or free: watch {adNeeded} ads ({adWatched} / {adNeeded} done)</Text>
-          <Btn small label="WATCH AD" color={C.orange} disabled={!rewardedReady} sub={rewardedReady ? undefined : 'no ad right now'} onPress={watchForCar} />
+          <Btn small label="WATCH AD" color={C.orange} disabled={!rewardedReady} sub={rewardedReady ? undefined : rewardedLoading ? 'loading ad...' : 'no ad right now'} onPress={watchForCar} />
+        </View>
+      ) : !owned ? (
+        <View style={[ks.row, st.adRow]}>
+          <Text style={st.adText}>Try this ride free on a test drive!</Text>
+          <Btn small label="TEST DRIVE" color={C.green} disabled={!rewardedReady} sub={rewardedReady ? 'watch ad' : rewardedLoading ? 'loading...' : 'unavailable'} onPress={watchToTestDrive} />
         </View>
       ) : null}
     </View>
@@ -204,7 +222,22 @@ export default function GarageScreen() {
             <Text style={st.desc}>Buy this vehicle to {tab === 'paint' ? 'paint' : 'upgrade'} it.</Text>
           </View>
         ) : tab === 'upgrades' ? (
-          UPGRADE_KEYS.map((key) => <UpgradeRow key={key} id={key} level={ups[key]} coins={save.coins} onBuy={() => act(buyUpgrade(getState().save, base.id, key))} />)
+          <View>
+            {UPGRADE_KEYS.map((key) => <UpgradeRow key={key} id={key} level={ups[key]} coins={save.coins} onBuy={() => act(buyUpgrade(getState().save, base.id, key))} />)}
+            {needsUpgradeCoins ? (
+              <View style={[ks.row, st.adRow]}>
+                <Text style={st.adText}>Short on coins for upgrades?</Text>
+                <Btn
+                  small
+                  label={`FREE +${fmt(freeCoins)}`}
+                  sub={rewardedReady ? 'watch an ad' : rewardedLoading ? 'loading ad...' : 'ad unavailable'}
+                  color={C.orange}
+                  disabled={!rewardedReady}
+                  onPress={watchForUpgradeCoins}
+                />
+              </View>
+            ) : null}
+          </View>
         ) : (
           <View style={st.paints}>
             {PAINTS.map((p) => {

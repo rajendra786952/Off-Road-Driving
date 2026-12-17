@@ -8,8 +8,7 @@ import { THEMES } from '../data/themes';
 import { VEHICLE_COUNT, getVehicle, paintSpec } from '../data/vehicles';
 import { completedLevels, dailyRewardStatus, freeCoinsAmount, grantCoins, highestUnlocked, paintOf, totalStars } from '../state/save';
 import { commitSave, getState, navigate, startLevel, useStore } from '../state/store';
-import { BannerAd } from '../ads/BannerAd';
-import { useRewardedReady } from '../ads/AdMobManager';
+import { useRewardedStatus } from '../ads/AdMobManager';
 import { watchAdForReward } from '../ads/rewards';
 import { Btn, C, Coins, fmt } from '../ui/kit';
 import { CarView } from '../ui/CarView';
@@ -31,7 +30,7 @@ export default function HomeScreen() {
   const level = getLevel(next);
   const car = paintSpec(getVehicle(save.selectedVehicle), paintOf(save, save.selectedVehicle).sel);
   const done = completedLevels(save);
-  const rewardedReady = useRewardedReady();
+  const { ready: rewardedReady, loading: rewardedLoading } = useRewardedStatus();
   const freeCoins = freeCoinsAmount(save);
   const watchForCoins = () =>
     watchAdForReward(() => {
@@ -96,7 +95,14 @@ export default function HomeScreen() {
                 setDailyOpen(true);
               }}
             />
-            {rewardedReady ? <Btn small label={`FREE +${fmt(freeCoins)}`} sub="watch an ad" color={C.orange} onPress={watchForCoins} /> : null}
+            <Btn
+              small
+              label={`FREE +${fmt(freeCoins)}`}
+              sub={rewardedReady ? 'watch an ad' : rewardedLoading ? 'loading ad...' : 'ad unavailable'}
+              color={C.orange}
+              disabled={!rewardedReady}
+              onPress={watchForCoins}
+            />
             <View style={st.coins}>
               <Coins value={save.coins} size={17} />
             </View>
@@ -145,7 +151,6 @@ export default function HomeScreen() {
             </View>
           </View>
         </View>
-        <BannerAd />
       </View>
       <DailyRewardModal visible={dailyOpen} onClose={() => setDailyOpen(false)} />
     </View>

@@ -4,7 +4,6 @@ import { Animated, Pressable, StyleSheet, Text, View, type StyleProp, type TextS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { play, startMusic } from '../audio/sound';
 import { useStore, goBack } from '../state/store';
-import { BannerAd } from '../ads/BannerAd';
 import { Backdrop } from './Backdrop';
 import type { ThemeId } from '../data/themes';
 
@@ -134,11 +133,11 @@ export function Transition({ id, children }: { id: string; children: ReactNode }
 }
 
 /** Frame of every menu screen: title bar with back button and the coin balance. */
-export function Screen({ title, children, right, banner, theme }: { title: string; children: ReactNode; right?: ReactNode; banner?: boolean; theme?: ThemeId }) {
+export function Screen({ title, children, right, banner: _banner, theme }: { title: string; children: ReactNode; right?: ReactNode; banner?: boolean; theme?: ThemeId }) {
   const insets = useSafeAreaInsets();
   const coins = useStore((st) => st.save.coins);
   return (
-    <View style={[s.screen, { paddingTop: insets.top + 4, paddingLeft: insets.left + 12, paddingRight: insets.right + 12, paddingBottom: insets.bottom }]}>
+    <View style={[s.screen, { paddingTop: insets.top + 4, paddingLeft: insets.left + 12, paddingRight: insets.right + 12, paddingBottom: 4 }]}>
       {theme ? <Backdrop theme={theme} /> : null}
       <View style={s.header}>
         <Pressable
@@ -160,7 +159,6 @@ export function Screen({ title, children, right, banner, theme }: { title: strin
         </View>
       </View>
       <View style={{ flex: 1 }}>{children}</View>
-      {banner ? <BannerAd /> : null}
     </View>
   );
 }

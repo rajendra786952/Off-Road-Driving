@@ -56,6 +56,23 @@ export class AdFrequencyManager {
     return this.runsSinceAd >= Math.max(1, r.menuReturnAfterRuns);
   }
 
+  /**
+   * True once an interstitial could soon be eligible, so preloading does not
+   * fire dead ad requests during the initial grace window before any race completes.
+   */
+  canPreloadInterstitial(): boolean {
+    const t = this.now();
+    const r = this.rules;
+    if (this.shown >= r.maxPerSession) return false;
+    const graceLeadMs = Math.max(0, r.startGraceSec - 15) * 1000;
+    if (t - this.sessionStart < graceLeadMs) return false;
+    const intervalLeadMs = Math.max(0, r.minIntervalSec - 20) * 1000;
+    if (t - this.lastFullScreen < intervalLeadMs) return false;
+    const nearLevel = this.levelsSinceAd >= Math.max(0, r.everyNLevels - 1);
+    const nearMenu = this.runsSinceAd >= Math.max(0, r.menuReturnAfterRuns - 1);
+    return nearLevel || nearMenu;
+  }
+
   /** An interstitial was actually displayed. */
   markInterstitialShown(): void {
     this.shown++;

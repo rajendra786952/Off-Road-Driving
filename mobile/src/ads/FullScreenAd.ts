@@ -59,14 +59,26 @@ export class FullScreenAd {
     return this.ready && !this.showing && Date.now() - this.loadedAt < MAX_AGE_MS;
   }
 
+  isLoading(): boolean {
+    return this.loading;
+  }
+
   isShowing(): boolean {
     return this.showing;
+  }
+
+  cancelPendingRetry(): void {
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+    }
   }
 
   /** Request an ad if none is ready, loading or on screen. Safe to call often. */
   load(): void {
     if (this.showing || this.loading || !this.host.canLoad()) return;
     if (this.ready && Date.now() - this.loadedAt < MAX_AGE_MS) return;
+    this.cancelPendingRetry();
     const lib = gma();
     if (!lib) {
       if (this.simulated()) this.host.onChange();
@@ -79,12 +91,14 @@ export class FullScreenAd {
       this.ad = ad;
       this.loading = true;
       setAdsStatus({ [this.kind]: 'loading' });
+      this.host.onChange();
       // one listener for every event of this ad instance
       (ad as SdkRewarded).addAdEventsListener(({ type, payload }) => this.onEvent(ad, type, payload));
       ad.load();
     } catch (e) {
       this.loading = false;
       setAdsStatus({ [this.kind]: describeAdError(e) });
+      this.host.onChange();
       this.scheduleRetry();
     }
   }
@@ -174,6 +188,7 @@ export class FullScreenAd {
   }
 
   private dispose(): void {
+    this.cancelPendingRetry();
     const ad = this.ad;
     this.ad = null;
     this.ready = false;

@@ -24,6 +24,8 @@ interface Snapshot {
   ready: boolean;
   /** A rewarded ad is loaded and can be shown right now. */
   rewardedReady: boolean;
+  /** A rewarded ad request is currently in flight. */
+  rewardedLoading: boolean;
   /** Banners may be on screen (never during a run). */
   bannersAllowed: boolean;
 }
@@ -33,7 +35,7 @@ class Manager {
   private ready = false;
   private gameplay = false;
   private busy = false;
-  private snapshot: Snapshot = { ready: false, rewardedReady: false, bannersAllowed: false };
+  private snapshot: Snapshot = { ready: false, rewardedReady: false, rewardedLoading: false, bannersAllowed: false };
   private readonly listeners = new Set<() => void>();
   private readonly frequency = new AdFrequencyManager(AdConfig.interstitial);
   private readonly host: FullScreenHost = {
@@ -66,16 +68,22 @@ class Manager {
   setGameplayActive(active: boolean): void {
     if (this.gameplay === active) return;
     this.gameplay = active;
+    if (active) {
+      this.interstitial.cancelPendingRetry();
+      this.rewarded.cancelPendingRetry();
+    }
     this.publish();
     if (!active) this.preload();
   }
 
   onLevelCompleted(): void {
     this.frequency.onLevelCompleted();
+    if (this.frequency.canPreloadInterstitial()) this.interstitial.load();
   }
 
   onRunEnded(): void {
     this.frequency.onRunEnded();
+    if (this.frequency.canPreloadInterstitial()) this.interstitial.load();
   }
 
   /**
@@ -90,8 +98,10 @@ class Manager {
       return false;
     }
     this.busy = true;
+    this.publish();
     const outcome = await this.interstitial.show();
     this.busy = false;
+    this.publish();
     if (outcome === 'unavailable') return false;
     this.frequency.markInterstitialShown();
     return true;
@@ -119,18 +129,24 @@ class Manager {
   }
 
   private preload(): void {
-    this.interstitial.load();
     this.rewarded.load();
+    if (this.frequency.canPreloadInterstitial()) this.interstitial.load();
   }
 
   private publish(): void {
     const next: Snapshot = {
       ready: this.ready,
       rewardedReady: this.ready && !this.gameplay && !this.busy && this.rewarded.isReady(),
+      rewardedLoading: this.ready && !this.gameplay && this.rewarded.isLoading(),
       bannersAllowed: this.ready && !this.gameplay,
     };
     const s = this.snapshot;
-    if (s.ready === next.ready && s.rewardedReady === next.rewardedReady && s.bannersAllowed === next.bannersAllowed) return;
+    if (
+      s.ready === next.ready &&
+      s.rewardedReady === next.rewardedReady &&
+      s.rewardedLoading === next.rewardedLoading &&
+      s.bannersAllowed === next.bannersAllowed
+    ) return;
     this.snapshot = next;
     this.listeners.forEach((l) => l());
   }
@@ -148,6 +164,12 @@ export const AdMobManager = new Manager();
 /** True while a rewarded ad is loaded: buttons that offer one show only then. */
 export function useRewardedReady(): boolean {
   return useSyncExternalStore(AdMobManager.subscribe, () => AdMobManager.getSnapshot().rewardedReady, () => false);
+}
+
+export function useRewardedStatus(): { ready: boolean; loading: boolean } {
+  const ready = useSyncExternalStore(AdMobManager.subscribe, () => AdMobManager.getSnapshot().rewardedReady, () => false);
+  const loading = useSyncExternalStore(AdMobManager.subscribe, () => AdMobManager.getSnapshot().rewardedLoading, () => false);
+  return { ready, loading };
 }
 
 export function useBannersAllowed(): boolean {
